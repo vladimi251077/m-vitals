@@ -47,7 +47,85 @@
       "uninstallable": true,
       "mguHmi": ["ID7", "ID8"]
     }
+  ],
+  "components": [
+    {
+      "id": "bmw_mgu",
+      "kind": "app",
+      "path": "bmw-mgu/apps/bmw_mgu",
+      "build": {
+        "python": "kit/tools/build_bmw_mgu.py",
+        "args": [
+          "{id}"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": [
+          "kit/runtime",
+          "kit/platform",
+          "kit/localization",
+          "kit/tools/build.py",
+          "kit/tools/pack_data.py",
+          "kit/tools/localize.py",
+          "kit/tools/locale-revisions.json",
+          "kit/tools/oapgen",
+          "kit/tools/make_icon.js",
+          "oap-sdk"
+        ]
+      },
+      "uninstallable": true
+    },
+    {
+      "id": "bmw_mgu_redline",
+      "kind": "app",
+      "path": "bmw-mgu/apps/bmw_mgu_redline",
+      "build": {
+        "python": "kit/tools/build_bmw_mgu.py",
+        "args": [
+          "{id}"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": [
+          "kit/runtime",
+          "kit/platform",
+          "kit/localization",
+          "kit/tools/build.py",
+          "kit/tools/pack_data.py",
+          "kit/tools/localize.py",
+          "kit/tools/locale-revisions.json",
+          "kit/tools/oapgen",
+          "kit/tools/make_icon.js",
+          "oap-sdk"
+        ]
+      },
+      "uninstallable": true
+    },
+    {
+      "id": "bmw_mgu_live_data",
+      "kind": "app",
+      "path": "bmw-mgu/apps/bmw_mgu_live_data",
+      "build": {
+        "python": "kit/tools/build_bmw_mgu.py",
+        "args": [
+          "{id}"
+        ],
+        "sdk": "oap-sdk",
+        "output": "dist/{id}@{version}.tgz",
+        "shared": [
+          "kit/runtime",
+          "kit/platform",
+          "kit/localization",
+          "kit/tools/build.py",
+          "kit/tools/pack_data.py",
+          "kit/tools/localize.py",
+          "kit/tools/locale-revisions.json",
+          "kit/tools/oapgen",
+          "kit/tools/make_icon.js",
+          "oap-sdk"
+        ]
+      },
+      "uninstallable": true
+    }
   ]
 }
-
-

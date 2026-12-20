@@ -1,11 +1,14 @@
-# Installing M Vitals through MGU Store
+# Installing M Vitals and BMW-MGU through MGU Store
 
 This repository is a source for [MGU Store](https://github.com/robertnisipeanu/mgu-store):
-an app store for BMW iDrive 7 / iDrive 8 head units. It publishes three components:
+an app store for BMW iDrive 7 / iDrive 8 head units.
 
 | id | kind | what |
 |---|---|---|
 | `car_vitals` | app | M Vitals 2.28.8 |
+| `bmw_mgu` | app | BMW-MGU 0.1.2, instruments, temperature history and manual DME fault reading |
+| `bmw_mgu_redline` | app | BMW-MGU Redline 0.1.0, rev counter, shift cues and shift history on the central display |
+| `bmw_mgu_live_data` | app | BMW-MGU Live Data 0.1.0, configurable instruments and trip history |
 | `idrive7-renderd` | tool | GPU renderer (community `mgu-renderd`), `mguProvides: renderer` |
 | `mgu-inputgate` | tool | controller gate, `needs: renderer` |
 
@@ -19,9 +22,23 @@ This is the simplest way: the Store builds the app from source on the head unit.
 1. Push this repository to GitHub.
 2. In the Store open **Sources → Add source** and enter `owner/repo` (or the GitHub URL).
    Choose **Branch**, then the branch that holds this repository.
-3. The source lists **M Vitals**, **GPU renderer** and **Controller gate**.
-4. Install **M Vitals**. The Store installs missing requirements first (the renderer, the
-   controller gate, and `mgu-deploy` from the built-in source).
+3. If this source is already set to the `main` branch, refresh the existing source.
+4. Choose **M Vitals**, **BMW-MGU**, **BMW-MGU Redline** or **BMW-MGU Live Data** and select
+   **Install**. The Store resolves missing dependencies first. Select the BMW-MGU app's own
+   **Uninstall** action to remove it. The renderer and controller gate are shared.
+
+The BMW-MGU entries are separate iDrive 7 apps in the Branch catalog. BMW-MGU includes a
+manual read of DME faults that requires a fresh zero-speed reading. Redline is for the
+central display. Live Data opens with automatic control-unit scanning off and uses the
+standard signal definitions and read-only information available to the app. Russian
+labels are used where the locale has a translation.
+
+BMW-MGU, Redline and Live Data use code from
+[iDrive7 Apps at cf4f92f](https://github.com/cauliflowermossgrape/idrive7-apps/tree/cf4f92ffae699eb02e081f9395b14ee06e4aedef).
+The app directories include the upstream license. For a local packaging check, run
+`python kit/tools/build_bmw_mgu.py bmw_mgu --no-sdk`. Substitute `bmw_mgu_redline` or
+`bmw_mgu_live_data` to check the other entries. This checks packaging without the SDK.
+The Store uses the installed unit's SDK for its Branch build.
 
 The Store needs **Python** (`mgu-python`) for source builds. The build runs as an
 unprivileged user with no network and without the repository containing BMW's `oap-sdk`:
@@ -38,7 +55,10 @@ that need a restart are shown as restart-pending.
 
 ## 2. Catalog / USB / HTTPS
 
-For a car that should not build the app, build the Store's **catalog** layout:
+The existing catalog publishing script builds M Vitals from `apps/*`. The BMW-MGU
+entries use the GitHub Branch source described above.
+
+For M Vitals, build the Store's **catalog** layout:
 
 ```sh
 python3 kit/tools/store_publish.py publish --out dist/store
