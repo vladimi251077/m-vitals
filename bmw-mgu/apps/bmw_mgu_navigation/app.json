@@ -1,0 +1,39 @@
+{
+  "id": "bmw_mgu_navigation",
+  "title": "BMW-MGU Навигация (демо)",
+  "description": "Демонстрационная карта, поиск и маршруты. Данные и пробки смоделированы.",
+  "version": "0.1.0",
+  "vendor": "BMW-MGU",
+  "mguHmi": ["ID7"],
+  "loggingId": "BMNV",
+  "iconGlyph": "Nav",
+  "requires": {
+    "idrive7-renderd": "2.1.18",
+    "mgu-inputgate": "1.1.0"
+  },
+  "signals": {
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "_optional": "permission to open the demo search while parked",
+      "statusCarSpeed2": "rs"
+    }
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "title": "BMW-MGU Навигация",
+      "kind": "canvas",
+      "buttons": [
+        ["BTN_MAP", "Карта"],
+        ["BTN_SEARCH", "Поиск"],
+        ["BTN_PREV", "Назад"],
+        ["BTN_NEXT", "Далее"],
+        ["BTN_SELECT", "Выбрать"],
+        ["BTN_THEME", "Тема"]
+      ]
+    }
+  ],
+  "settings": [
+    {"key": "layout", "label": "Экран", "type": "choice", "default": "full", "options": [["full", "Полный экран"], ["standard", "Стандартный"]]},
+    {"key": "palette", "label": "Тема", "type": "choice", "default": "night", "options": [["night", "Ночная"], ["day", "Дневная"]]}
+  ]
+}

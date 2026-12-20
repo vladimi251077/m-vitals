@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BMW-MGU Навигация · симулятор iDrive</title>
+<style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #10191e; color: #e6f4f4; }
+    body { margin: 0 auto; max-width: 90rem; padding: 2rem clamp(1rem, 3vw, 3rem); }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+    h1 { font-size: clamp(1.45rem, 3vw, 2rem); margin: 0; }
+    p { color: #aec8cb; line-height: 1.5; }
+    button { font: inherit; background: #243a40; border: 1px solid #6b9496; border-radius: .55rem; padding: .6rem 1rem; color: #edfbfb; cursor: pointer; }
+    button:focus-visible { outline: 2px solid #6ee2e9; outline-offset: 3px; }
+    #device { position: relative; aspect-ratio: 1600 / 520; margin-top: 1.3rem; overflow: hidden; border-radius: 1rem; border: 1px solid #476067; background: #17252b; touch-action: none; }
+    #frame { width: 100%; height: 100%; user-select: none; display: block; }
+    #focus { position: absolute; border: 2px solid #f9d782; border-radius: .4rem; pointer-events: none; box-sizing: border-box; }
+    #voice-status { min-height: 1.5em; }
+    kbd { padding: .08rem .35rem; background: #243a40; border-radius: .3rem; }
+</style>
+</head>
+<body>
+<header>
+    <h1>BMW-MGU Навигация</h1>
+    <button id="voice" type="button" aria-pressed="false">Включить голос</button>
+</header>
+<div id="device" tabindex="0" aria-label="Экран симулятора iDrive">
+    <img id="frame" alt="Вымышленная карта из приложения iDrive" draggable="false">
+    <div id="focus" hidden></div>
+</div>
+<p>Мышь или касание управляют картой. <kbd>←</kbd> <kbd>→</kbd> поворачивают контроллер, <kbd>Enter</kbd> нажимает его.</p>
+<p id="voice-status" aria-live="polite"></p>
+<script>
+    'use strict';
+    const $ = id => document.getElementById(id);
+    let lastImage, lastGuidance = 0, voice = null, pointer = null, queue = Promise.resolve();
+    const device = $('device');
+
+    function show(state) {
+        if (state.revision !== lastImage) {
+            lastImage = state.revision;
+            $('frame').src = '/frame.png?v=' + lastImage;
+        }
+        const bounds = $('focus');
+        bounds.hidden = !state.focus;
+        if (state.focus) {
+            const { x, y, w, h } = state.focus;
+            Object.assign(bounds.style, { left: x / 16 + '%', top: y / 5.2 + '%', width: w / 16 + '%', height: h / 5.2 + '%' });
+        }
+        if (state.guidanceRevision !== lastGuidance) {
+            lastGuidance = state.guidanceRevision;
+            $('voice-status').textContent = state.guidance;
+            if (voice) {
+                const utterance = new SpeechSynthesisUtterance(state.guidance);
+                utterance.lang = 'ru-RU';
+                utterance.voice = voice;
+                speechSynthesis.cancel();
+                speechSynthesis.speak(utterance);
+            }
+        }
+    }
+    function send(input) {
+        queue = queue.then(async () => {
+            const res = await fetch('/input', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+            if (res.ok) show(await res.json());
+        }).catch(() => { $('voice-status').textContent = 'Симулятор недоступен'; });
+    }
+    $('voice').onclick = () => {
+        if (voice) {
+            voice = null;
+            speechSynthesis.cancel();
+        } else if ('speechSynthesis' in window) {
+            voice = speechSynthesis.getVoices().find(v => v.localService && /^ru[-_]/i.test(v.lang)) || null;
+        }
+        $('voice').textContent = voice ? 'Выключить голос' : 'Включить голос';
+        $('voice').setAttribute('aria-pressed', !!voice);
+        $('voice-status').textContent = voice ? 'Локальный русский голос включён' : 'Локальный русский голос выключен или недоступен';
+        device.focus();
+    };
+    function coordinates(event) {
+        const r = device.getBoundingClientRect();
+        return { x: Math.max(0, Math.min(1600, (event.clientX - r.left) * 1600 / r.width)),
+            y: Math.max(0, Math.min(520, (event.clientY - r.top) * 520 / r.height)) };
+    }
+    device.onpointerdown = event => {
+        device.focus();
+        device.setPointerCapture(event.pointerId);
+        pointer = coordinates(event);
+    };
+    device.onpointerup = event => {
+        if (!pointer) return;
+        const end = coordinates(event);
+        if (Math.hypot(end.x - pointer.x, end.y - pointer.y) > 10) {
+            send({ type: 'drag', x: pointer.x, y: pointer.y, endX: end.x, endY: end.y });
+        } else send({ type: 'tap', x: end.x, y: end.y });
+        pointer = null;
+    };
+    device.onpointercancel = () => { pointer = null; };
+    device.onkeydown = event => {
+        if (event.key === 'Enter') send({ type: 'press' });
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') send({ type: 'turn', delta: event.key === 'ArrowLeft' ? -1 : 1 });
+        else return;
+        event.preventDefault();
+    };
+    if ('speechSynthesis' in window) speechSynthesis.getVoices();
+    fetch('/state').then(res => res.json()).then(show).catch(() => { $('voice-status').textContent = 'Симулятор недоступен'; });
+</script>
+</body>
+</html>

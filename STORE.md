@@ -9,6 +9,7 @@ an app store for BMW iDrive 7 / iDrive 8 head units.
 | `bmw_mgu` | app | BMW-MGU 0.1.2, instruments, temperature history and manual DME fault reading |
 | `bmw_mgu_redline` | app | BMW-MGU Redline 0.1.0, rev counter, shift cues and shift history on the central display |
 | `bmw_mgu_live_data` | app | BMW-MGU Live Data 0.1.0, configurable instruments and trip history |
+| `bmw_mgu_navigation` | app | BMW-MGU Навигация (демо) 0.1.0, fictional map and simulated routes |
 | `idrive7-renderd` | tool | GPU renderer (community `mgu-renderd`), `mguProvides: renderer` |
 | `mgu-inputgate` | tool | controller gate, `needs: renderer` |
 
@@ -26,6 +27,10 @@ This is the simplest way: the Store builds the app from source on the head unit.
 4. Choose **M Vitals**, **BMW-MGU**, **BMW-MGU Redline** or **BMW-MGU Live Data** and select
    **Install**. The Store resolves missing dependencies first. Select the BMW-MGU app's own
    **Uninstall** action to remove it. The renderer and controller gate are shared.
+
+The **BMW-MGU Навигация (демо)** entry works the same way. It uses a fictional map,
+does not require network access, and leaves BMW navigation untouched. See the
+[navigation notes](bmw-mgu/NAVIGATION.md) for the simulator and Yandex licensing.
 
 The BMW-MGU entries are separate iDrive 7 apps in the Branch catalog. BMW-MGU includes a
 manual read of DME faults that requires a fresh zero-speed reading. Redline is for the
