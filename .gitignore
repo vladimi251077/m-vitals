@@ -1,0 +1,6 @@
+# Build output (the Store catalog/packages are uploaded as release assets or copied to a USB stick)
+dist/
+# BMW's oap-sdk: never committed; the Store takes it from a donor on the head unit
+oap-sdk/
+__pycache__/
+*.pyc

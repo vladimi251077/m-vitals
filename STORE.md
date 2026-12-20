@@ -1,0 +1,126 @@
+# Installing M Vitals through MGU Store
+
+This repository is a source for [MGU Store](https://github.com/robertnisipeanu/mgu-store):
+an app store for BMW iDrive 7 / iDrive 8 head units. It publishes three components:
+
+| id | kind | what |
+|---|---|---|
+| `car_vitals` | app | M Vitals 2.28.8 |
+| `idrive7-renderd` | tool | GPU renderer (community `mgu-renderd`), `mguProvides: renderer` |
+| `mgu-inputgate` | tool | controller gate, `needs: renderer` |
+
+`car_vitals` requires `idrive7-renderd >= 2.1.18` and `mgu-inputgate >= 1.1.0`.
+`idrive7-renderd` requires `mgu-deploy >= 0.6.1`, which comes from the Store's built-in source.
+
+## 1. GitHub source (repo tree)
+
+This is the simplest way: the Store builds the app from source on the head unit.
+
+1. Push this repository to GitHub.
+2. In the Store open **Sources → Add source** and enter `owner/repo` (or the GitHub URL).
+   Choose **Branch**, then the branch that holds this repository.
+3. The source lists **M Vitals**, **GPU renderer** and **Controller gate**.
+4. Install **M Vitals**. The Store installs missing requirements first (the renderer, the
+   controller gate, and `mgu-deploy` from the built-in source).
+
+The Store needs **Python** (`mgu-python`) for source builds. The build runs as an
+unprivileged user with no network and without the repository containing BMW's `oap-sdk`:
+the Store generates `oap-sdk` from a stock donor app on the head unit and puts it in the
+`sdk` folder named in `mgu-repo.json`. `mgu-repo.json` lists every path the build reads
+(`shared`), so a public repository downloads only those files for an app build.
+
+On iDrive 8, app installs and removals take effect at the next head-unit restart. Tools
+that need a restart are shown as restart-pending.
+
+> If the same app id is already installed from another source (for example the default
+> `cauliflowermossgrape/idrive7-apps` source), the Store installs this source's build beside
+> it as `car_vitals2` (and so on). Remove the other copy first if you want the usual id.
+
+## 2. Catalog / USB / HTTPS
+
+For a car that should not build the app, build the Store's **catalog** layout:
+
+```sh
+python3 kit/tools/store_publish.py publish --out dist/store
+```
+
+The folder `dist/store/` then contains:
+
+```
+catalog.json
+car_vitals@2.28.8.tgz
+car_vitals.png
+idrive7-renderd@2.1.19.tgz
+mgu-inputgate@1.2.2.tgz
+```
+
+- The app is built with `kit/tools/build.py --no-sdk`. The package contains no
+  `node_modules/oap-sdk`; the Store generates it on the unit from a donor.
+- `package.json` carries `mguHmi`, `requires` (and `mguInternet` if an app sets it), so the
+  Store knows the app's dependencies and head-unit compatibility.
+- Each tool kit has `component.json` at its root and `files/`, `units/`, `dropins/`; file
+  sha256 values are written into the packed `component.json`.
+- `catalog.json` is schema 2, with each artifact's size and sha256 and the app icon's sha256.
+
+Use the folder in one of these ways:
+
+- **USB stick:** copy `dist/store` to the stick as `mgu-repo/m-vitals/` (the Store reads a
+  stick folder holding `catalog.json`), or run
+  `node mgu-install.js usb-repo <stick> <path-to>/dist/store`.
+- **HTTPS:** upload the contents of `dist/store` to an HTTPS host and add the URL of
+  `catalog.json` in **Sources → Add source**. With the default relative artifact URLs the
+  catalog and the packages must be in the same folder.
+- **GitHub `catalog` release:** create a release tagged `catalog` and attach `catalog.json`,
+  the `.tgz` files and `car_vitals.png` as assets. A GitHub source added on **Releases**
+  reads that release. (If the repository has releases and you add it on **Releases**, the
+  Store uses the catalog layout; add it on **Branch** to use the repo tree above.)
+- **Another HTTPS base:** if the artifacts live elsewhere, pass
+  `--base-url https://example.org/mgu/m-vitals/` to `store_publish.py`.
+
+The Store still needs its own tools and sources; `dist/store` only adds M Vitals, the
+renderer and the controller gate. `mgu-deploy` is resolved from the built-in MGU Store
+source as a requirement of `idrive7-renderd`.
+
+## Checks
+
+```sh
+python3 kit/tools/store_publish.py check
+```
+
+checks `mgu-repo.json`, `app.json`, every `component.json`, referenced files, units,
+drop-ins, capabilities, local version requirements and the `shared` paths. It also refuses
+an `oap-sdk` folder in the repository. Run it before publishing.
+
+Other commands:
+
+```sh
+python3 kit/tools/store_publish.py publish --out dist/store --skip-build   # reuse dist/<id>@<version>.tgz
+python3 kit/tools/store_publish.py pack-tool kit/renderd/prebuilt --out dist/store
+```
+
+`--skip-build` only accepts an app package that already has no `node_modules/oap-sdk`.
+Build it with `python3 kit/tools/build.py --no-sdk car_vitals`.
+
+## SDK and local builds
+
+BMW's `oap-sdk` is not redistributable and is not in this repository. For the legacy
+`deploy` installer (not used by the Store), extract it from your own head unit:
+
+```sh
+node kit/tools/extract_sdk.js <path/to/app.js> oap-sdk
+python3 kit/tools/build.py car_vitals
+```
+
+Do not commit `oap-sdk/`. Store source builds get the SDK from the Store's donor; catalog
+packages are built with `--no-sdk`.
+
+## Versioning and metadata
+
+- Bump `version` in `apps/car_vitals/app.json` before publishing changed app files, and in
+  the tool's `component.json` before publishing changed tool files.
+- `mguHmi: ["ID7", "ID8"]` is on all three components.
+- `idrive7-renderd` declares `mguProvides: "renderer"` in `component.json` and `provides` in
+  `mgu-repo.json`; `mgu-inputgate` declares `needs: ["renderer"]` (and `mguNeeds` in the
+  catalog).
+- `mgu-repo.json` `apps.build.shared` lists every file or folder `build.py` reads, including
+  `kit/tools/make_icon.js` (for apps without an `icon.png`).

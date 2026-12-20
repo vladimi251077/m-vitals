@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.png binary
+*.so binary
+*.tgz binary
+*.pack binary
+kit/renderd/prebuilt/mgu-renderd binary

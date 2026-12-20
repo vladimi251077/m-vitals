@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "apps": {
+    "path": "apps/*",
+    "manifest": "app.json",
+    "icon": "icon.png",
+    "build": {
+      "python": "kit/tools/build.py",
+      "args": ["{id}"],
+      "sdk": "oap-sdk",
+      "output": "dist/{id}@{version}.tgz",
+      "network": ["doom"],
+      "shared": ["kit/runtime", "kit/platform", "kit/localization", "kit/tools/build.py", "kit/tools/pack_data.py",
+        "kit/tools/localize.py", "kit/tools/locale-revisions.json", "kit/tools/oapgen", "kit/tools/make_icon.js", "oap-sdk"]
+    }
+  },
+  "tools": [
+    {
+      "id": "idrive7-renderd",
+      "path": "kit/renderd/prebuilt",
+      "title": "GPU renderer",
+      "description": "The apps' own GPU renderer (mgu-render): draws them at 60 fps, beside the MGU Store's Renderer; installed with the apps (iDrive 7 and iDrive 8)",
+      "texts": {
+        "zh-CN": {
+          "title": "GPU 渲染器",
+          "description": "应用自带的 GPU 渲染器（mgu-render），以 60 帧/秒绘制界面，可与 MGU Store 的渲染器同时运行。随应用安装，支持 iDrive 7 和 iDrive 8。"
+        }
+      },
+      "provides": "renderer",
+      "optional": true,
+      "uninstallable": true,
+      "mguHmi": ["ID7", "ID8"]
+    },
+    {
+      "id": "mgu-inputgate",
+      "path": "kit/renderd/inputgate/tool",
+      "title": "Controller gate",
+      "description": "Lets the apps have the iDrive controller (tabs, page buttons, settings, Doom); loads into the HMI at the next start (iDrive 7 and iDrive 8)",
+      "texts": {
+        "zh-CN": {
+          "title": "控制器门控",
+          "description": "让应用接收 iDrive 控制器操作，用于切换标签、操作页面按钮和设置，以及游玩 Doom。下次启动时加载到 HMI，支持 iDrive 7 和 iDrive 8。"
+        }
+      },
+      "needs": ["renderer"],
+      "optional": false,
+      "uninstallable": true,
+      "mguHmi": ["ID7", "ID8"]
+    }
+  ]
+}
+
+
