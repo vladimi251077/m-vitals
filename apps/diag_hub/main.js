@@ -957,6 +957,9 @@ mgu.run({
                 Title: ['', 'Text'], TextRecordings: ['', 'Text'], TextCam: ['', 'Text'], TimeElapsed: ['', 'Text'], TimeRemaining: ['', 'Text'],
                 ProgressbarVisible: [false, 'Bool'], Progress: [0, 'Float'],
             };
+            // Switch off the layout's native widget background/scrim: it darkened the picture on
+            // the car. Our own full-bleed panel in widget.js replaces it (same idea as GIF Home).
+            cells.background = [false, 'Bool'];
             const prev = wtext[inst.spawnId] || (wtext[inst.spawnId] = {});
             Object.keys(cells).forEach((k) => {
                 const v = JSON.stringify(cells[k][0]);

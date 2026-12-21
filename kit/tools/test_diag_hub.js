@@ -218,6 +218,7 @@ function clean(t) {
         // home-screen widget: big picture + small text cells, demo and real no-data paths
         assert(SPEC.startWidget && SPEC.startWidget.layout === 'LT_Table_OnlineApps_DriveRecorderWidget', 'startWidget spec is present');
         assert(SPEC.startWidget.scale === 2 && SPEC.startWidget.size[0] === 384 && SPEC.startWidget.size[1] === 256, 'widget picture is 384x256 at 2x');
+        assert.strictEqual(SPEC.startWidget.cells.background[0], false, 'native HMI widget background/scrim is off');
         b.widget.setActive(true);
         b.widget.resetCells();
         let wSmall = await b.widget.draw({ spawnId: 1, big: false, visible: true });
@@ -233,8 +234,10 @@ function clean(t) {
         const big = await b.widget.draw({ spawnId: 2, big: true, visible: true });
         assert(big && big.w === 768 && big.h === 512, 'big widget is 768x512 pixels');
         assert(big.d.some((x) => x > 0), 'big widget draws a picture');
-        assert.strictEqual(big.d[3], 0, 'big widget background is transparent: the HMI draws its own card and edge fade');
+        assert.strictEqual(big.d[3], 255, 'big widget has its own opaque full-bleed panel; native HMI background is off');
         assert.strictEqual(cell(2, 'Title'), '', 'big widget hides the HMI title');
+        assert.strictEqual(cell(2, 'background'), false, 'placed widget explicitly turns the native background off');
+        assert.strictEqual(cell(1, 'background'), false, 'small widget explicitly turns the native background off');
         assert.strictEqual(b.widget.fps, 4, 'widget redraw rate');
 
         // without demo and without a scan: graceful dashes, no invented values

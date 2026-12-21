@@ -116,13 +116,13 @@ function drawBig(cv, w, h, data, opts) {
     const box = safeBox(w, h, (opts && opts.safe) || [0.09, 0.10]);
     const { x0, x1, y0, y1, w: iw, h: ih } = box;
 
-    // The real widget layer stays TRANSPARENT: the HMI draws its own glass card and fades the
-    // picture towards every edge. An opaque dark background here turned the whole widget into a
-    // dim "tinted" rectangle on the car. Only preview/documentation renders ask for a backdrop.
-    if (opts && opts.backdrop) {
-        cv.gradientRect(0, 0, w, h, [[0, '#0B1628'], [0.52, '#0A1424'], [1, '#050A14']]);
-        for (let yy = 0; yy < h; yy += 16) cv.fillRect(0, yy, w, 1, withAlpha('#7FB8FF', 0.02));
-    }
+    // Full-bleed, opaque and deliberately brighter than near-black. The HMI's Drive Recorder
+    // template otherwise draws its own native widget background / edge mask over our picture;
+    // app.json sets the layout's "background" cell to false (as GIF Home does for its
+    // "Original colours, native background off" mode), and our own opaque panel replaces it.
+    // The HMI still applies its shadow_content edge mask, which the safe margins keep clear of.
+    cv.gradientRect(0, 0, w, h, [[0, '#0C192C'], [0.52, '#0A1526'], [1, '#050A14']]);
+    for (let yy = 0; yy < h; yy += 16) cv.fillRect(0, yy, w, 1, withAlpha('#7FB8FF', 0.025));
 
     // header: M stripes, PULSE, subtitle, demo badge
     U.mStripes(cv, x0 + 1, y0 + 2, 0.68);
