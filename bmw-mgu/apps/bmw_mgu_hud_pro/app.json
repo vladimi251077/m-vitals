@@ -1,8 +1,8 @@
 {
   "id": "bmw_mgu_hud_pro",
-  "title": "BMW-MGU HUD Pro",
-  "description": "Компактная демонстрация манёвров. Экран iDrive.",
-  "version": "0.1.0",
+  "title": "BMW-MGU HUD Pro (CarPlay, тест)",
+  "description": "Манёвр и расстояние из доступных метаданных CarPlay на центральном экране. Есть отдельный деморежим.",
+  "version": "0.1.1",
   "vendor": "BMW-MGU",
   "mguHmi": [
     "ID7"
@@ -21,11 +21,11 @@
       "buttons": [
         [
           "BTN_1",
-          "Демо / источник"
+          "CarPlay / демо"
         ],
         [
           "BTN_2",
-          "Сценарий"
+          "Сценарий демо"
         ],
         [
           "BTN_3",
@@ -37,11 +37,28 @@
         ],
         [
           "BTN_5",
-          "Сброс"
+          "Сброс демо"
         ]
       ]
     }
   ],
+  "signals": {
+    "de.bmw.infotainment.a4a.carplay.CarPlayManager": {
+      "_optional": "whether a CarPlay route is active",
+      "_instances": "CarPlayManagerInst1",
+      "projectedGuidanceActive": "rs"
+    },
+    "de.bmw.infotainment.navigation.guiding.Guidance": {
+      "_optional": "identify the route provider",
+      "_instances": "Main_Instance",
+      "guidingProvider": "rs"
+    },
+    "de.bmw.infotainment.navigation.guiding.GuidanceEventList": {
+      "_optional": "read the next CarPlay maneuver and distance",
+      "_instances": "Main_Instance",
+      "_methods": ["queryContent"]
+    }
+  },
   "settings": [
     {
       "key": "layout",
