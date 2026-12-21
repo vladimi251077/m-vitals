@@ -8,7 +8,8 @@
       "description": "Диагностика в стиле BMW M, только чтение: ошибки всех блоков, датчики, АКБ 12 В, температуры, шины, ТО и перегрузки. Без записи в автомобиль."
     }
   },
-  "version": "1.0.0",
+  "version": "1.1.0",
+  "settingsTab": "Настройки",
   "vendor": "custom",
   "loggingId": "OAA1",
   "iconGlyph": "pulse",
@@ -64,7 +65,8 @@
       "basicDataSet": "s"
     },
     "de.bmw.infrastructure.VehicleInformation": {
-      "statusGearboxDrive": "s"
+      "statusGearboxDrive": "s",
+      "DataPowerTrain2": "s"
     },
     "de.bmw.chassis.SteeringAngle": {
       "_optional": "угол поворота руля",

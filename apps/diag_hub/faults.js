@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { ReadOnlyLink } = require('./link');
 const M = require('./model');
+const DTC = require('./dtc_info');
 const DEMO = require('./demo');
 const hex = M.hex;
 
@@ -29,8 +30,45 @@ class FaultScanner {
         this.startedAt = 0;
         this.scan = null; this.prev = null;
         this.context = null; this.contextKey = null;
+        this.variants = {};            // addr -> SGBD variant name (KOMB_G11, DME8FF_R, ...) or ''
+        this.variantBusy = {};
         this.stats = { sent: 0, replies: 0, blocked: 0 };
         this._load();
+    }
+
+    /** SGBD-вариант блока (чтение 22 F1 50, только чтение) — для точного поиска описания DTC. */
+    getVariant(addr) {
+        if (this.variants[addr] !== undefined) return Promise.resolve(this.variants[addr]);
+        if (this.variantBusy[addr]) return this.variantBusy[addr];
+        const p = (async () => {
+            try {
+                if (this.scan && this.scan.demo) { this.variants[addr] = DEMO.DEMO_VARIANTS[addr] || ''; return this.variants[addr]; }
+                const link = await this.getLink();
+                if (!link || !link.available) return '';
+                link.wake(addr);
+                const u = await link.read(addr, 0xF150, 1500);
+                let v = '';
+                if (u && u[0] === 0x62 && u[1] === 0xF1 && u[2] === 0x50 && u.length >= 6) {
+                    const id = hex(((u[3] << 16) | (u[4] << 8) | u[5]) >>> 0, 6);
+                    v = DTC.variantOf(addr, id);
+                }
+                if (u !== undefined) this.variants[addr] = v || '';
+                return this.variants[addr] || '';
+            } catch (e) {
+                this.log.warn('variant ' + hex(addr) + ': ' + e.message);
+                return '';
+            } finally { delete this.variantBusy[addr]; }
+        })();
+        this.variantBusy[addr] = p;
+        return p;
+    }
+
+    /** Локальное описание кода ошибки (русский текст + пояснение); не требует запросов к авто. */
+    describe(addr, code) {
+        const variant = this.variants[addr] || '';
+        const d = DTC.describe(addr, code, variant);
+        const e = DTC.explain({ text: d.text, original: d.original, unit: (M.ECU_RU[addr] || ('Блок 0x' + hex(addr))) });
+        return { text: d.text, original: d.original, source: d.source, possible: d.possible, what: e.what, check: e.check, variant: variant };
     }
 
     get file() { return path.join(this.dataDir, 'last_scan.json'); }

@@ -182,7 +182,17 @@ class Telemetry {
         });
 
         watch(VI, {
-            statusGearboxDrive: (v) => put('gear', gearOf(v)),
+            statusGearboxDrive: (v) => {
+                const g = gearOf(v);
+                if (g) { this.gearDirectAt = Date.now(); put('gear', g); }
+            },
+            DataPowerTrain2: (v) => {
+                if (Date.now() - (this.gearDirectAt || 0) < 5000) return;
+                const x = v && v.statusGearSelectionDrive;
+                const n = typeof x === 'number' ? x : ({ N: 1, R: 2, P: 3, NP: 4 }[x] || (/^_\d$/.test(String(x)) ? 4 + Number(String(x).slice(1)) : 0));
+                const text = n === 1 ? 'N' : n === 2 ? 'R' : n === 3 ? 'P' : n === 4 ? 'N/P' : (n >= 5 && n <= 13) ? 'D' + (n - 4) : null;
+                if (text) put('gear', text);
+            },
         });
 
         watch(STEER, {

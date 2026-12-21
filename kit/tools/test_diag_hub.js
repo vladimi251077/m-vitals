@@ -158,13 +158,28 @@ function clean(t) {
         t = await b.draw(); clean(t);
         await new Promise((r) => setTimeout(r, 300));
         t = await b.draw(); clean(t);
-        assert(t.some((s) => s === '1F0A80'), 'demo scan shows a fault code: ' + t.filter((x) => /^[0-9A-F]{6}$/.test(x)).join(','));
+        assert(t.some((s) => s === '29EB00'), 'demo scan shows a fault code: ' + t.filter((x) => /^[0-9A-F]{6}$/.test(x)).join(','));
         assert(b.targets().some((k) => /^fault-/.test(k)), 'fault rows are tap targets');
-        await b.press('BTN_DETAIL');
-        await new Promise((r) => setTimeout(r, 400));
+        // на странице списка есть кнопки листания (на реальной машине BTN_PAGE/BTN_PREV скрыты)
+        assert(b.targets().indexOf('fault-next') >= 0, 'on-page next-page target exists');
+        await b.runTarget('fault-next');
         t = await b.draw(); clean(t);
+        assert(t.some((s) => /Стр\. 2 из 2/.test(s)), 'second page of faults is shown: ' + t.filter((x) => /Стр\./.test(x)).join(','));
+        await b.runTarget('fault-prev');
+        t = await b.draw(); clean(t);
+        // нажатие на ошибку открывает полное описание и что она делает
+        await b.runTarget('fault-0');
+        await new Promise((r) => setTimeout(r, 500));
+        t = await b.draw(); clean(t);
+        assert(t.some((s) => /ОПИСАНИЕ ОШИБКИ/i.test(s)), 'fault detail page opens');
+        assert(t.some((s) => /Радиатор системы рециркуляции|EGR/i.test(s)), 'translated fault description is shown: ' + t.filter((x) => /EGR|Радиатор/i.test(x)).slice(0, 2).join(' | '));
+        assert(t.some((s) => /ЧТО ЭТО ЗНАЧИТ/i.test(s)) && t.some((s) => /ЧТО ПРОВЕРИТЬ/i.test(s)), 'explanation section is shown');
         assert(t.some((s) => /Снимок 1/.test(s)), 'fault context shows snapshot record');
         assert(t.some((s) => /Только чтение/.test(s)), 'read-only badge is shown');
+        assert(b.targets().indexOf('fault-back') >= 0, 'back-to-list target exists');
+        await b.runTarget('fault-back');
+        t = await b.draw(); clean(t);
+        assert(t.some((s) => /КОДЫ ОШИБОК/i.test(s)), 'back returns to the fault list');
 
         for (const i of [2, 3, 4]) {
             await b.go(i);

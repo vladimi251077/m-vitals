@@ -38,9 +38,12 @@ mgu.run({
         let visible = true, panicked = false;
         let demoActive = false;
         let selected = 0, faultPage = 0, lastScanAt = 0;
+        let faultDetail = false, faultDescKey = '', faultDesc = null, faultDescBusy = false;
         let view = { faults: [], counts: { active: 0, pending: 0, stored: 0, history: 0, total: 0 }, silent: [], refused: [], units: 0 };
         let diff = null, gTrail = [], gPushAt = 0, lastH = G.BOTTOM - Y0;
         let volt = null, voltAt = 0, voltBusy = false, voltPick = 0, voltTimer = null;
+        let fbBusy = false, fbTimer = null;
+        const fb = { v: {}, t: {} };       // резервные значения, прочитанные по OBD/DID (только чтение)
 
         /* ---------- живые значения (реальные сигналы или демо-слой) ---------- */
         const demoState = { live: {}, t: {}, hist: {}, demo: true };
@@ -55,8 +58,19 @@ mgu.run({
             if (settings.get('demo') === 'off') return false;
             return !telemetry.realAt && Date.now() - startT > 4500;
         }
-        function live(id) { return demoActive ? (demoState.live[id] === undefined ? null : demoState.live[id]) : telemetry.get(id); }
-        function fresh(id, ms) { return demoActive ? (demoState.live[id] !== undefined && demoState.live[id] !== null) : telemetry.fresh(id, ms || 8000); }
+        function fbFresh(id, ms) { return !!fb.t[id] && Date.now() - fb.t[id] <= (ms || 8000); }
+        function fbPut(id, v) { if (v === null || v === undefined || (typeof v === 'number' && !isFinite(v))) return; fb.v[id] = v; fb.t[id] = Date.now(); }
+        function live(id) {
+            if (demoActive) return demoState.live[id] === undefined ? null : demoState.live[id];
+            const tt = (telemetry.t && telemetry.t[id]) || 0, ft = fb.t[id] || 0;
+            if (ft > tt && fb.v[id] !== undefined) return fb.v[id];
+            return telemetry.get(id);
+        }
+        function fresh(id, ms) {
+            if (demoActive) return demoState.live[id] !== undefined && demoState.live[id] !== null;
+            const lim = ms || 8000;
+            return telemetry.fresh(id, lim) || fbFresh(id, lim);
+        }
         function val(id, ms) { return fresh(id, ms) ? live(id) : null; }
         function hist(id) { return demoActive ? (demoState.hist[id] || []) : (telemetry.hist[id] || []); }
         function ccList() { return demoActive ? DEMO.CC_DEMO : telemetry.cc; }
@@ -76,18 +90,20 @@ mgu.run({
         function syncView() {
             view = scanner.collect();
             diff = scanner.diff();
-            if (scanner.scan && scanner.scan.at !== lastScanAt) { lastScanAt = scanner.scan.at; selected = 0; faultPage = 0; }
+            if (scanner.scan && scanner.scan.at !== lastScanAt) { lastScanAt = scanner.scan.at; selected = 0; faultPage = 0; faultDetail = false; faultDesc = null; faultDescKey = ''; }
             if (selected >= view.faults.length) selected = Math.max(0, view.faults.length - 1);
         }
         function setPage(i) {
             page = (i + PAGES.length) % PAGES.length;
             try { settings.set('page', PAGES[page], 'app'); } catch (e) { /* настройки только в памяти */ }
-            if (page === 1 && visible && !scanner.scan && !scanner.busy && settings.get('autoScan') !== false) startScan();
+            if (page !== 1) faultDetail = false;
             if (page === 3) pollVolt();
+            if ([0, 2, 3, 4].indexOf(page) >= 0) pollFallback();
+            if (page === 1 && visible && !scanner.scan && !scanner.busy && settings.get('autoScan') !== false) startScan();
         }
         function startScan() {
             if (scanner.busy) return;
-            page = 1; selected = 0; faultPage = 0;
+            page = 1; selected = 0; faultPage = 0; faultDetail = false; faultDesc = null; faultDescKey = '';
             scanner.context = null; scanner.contextKey = null;
             return scanner.runScan();
         }
@@ -96,22 +112,62 @@ mgu.run({
             if (!f) return null;
             return scanner.readContext(f.addr, f.code);
         }
+        function openFaultDetail(idx) {
+            const f = view.faults[idx];
+            if (!f) return;
+            selected = idx; faultDetail = true;
+            scanner.context = null; scanner.contextKey = null;
+            faultDescKey = f.addr + ':' + f.code;
+            faultDesc = scanner.describe(f.addr, f.code);
+            // локальное описание уже есть; уточняем SGBD-вариант блока и читаем снимок (только чтение)
+            scanner.getVariant(f.addr).then(() => {
+                if (faultDescKey !== f.addr + ':' + f.code) return;
+                faultDesc = scanner.describe(f.addr, f.code);
+                try { render(); } catch (e) { /* ignore */ }
+            }).catch(() => {});
+            scanner.readContext(f.addr, f.code).then(() => { try { render(); } catch (e) { /* ignore */ } }).catch(() => {});
+            return render();
+        }
+        function moveFault(delta) {
+            const n = view.faults.length;
+            if (!n) return;
+            const idx = (selected + delta + n) % n;
+            faultPage = Math.floor(idx / faultPerPage());
+            return openFaultDetail(idx);
+        }
+        function changeFaultPage(delta) {
+            syncView();
+            const per = faultPerPage();
+            const pages = Math.max(1, Math.ceil(view.faults.length / per));
+            if (pages <= 1) return false;
+            const next = Math.max(0, Math.min(pages - 1, faultPage + delta));
+            if (next === faultPage) return false;
+            faultPage = next;
+            return true;
+        }
 
-        /* ---------- вольтметр АКБ 12 В (только чтение DID / OBD PID 42), только на вкладке «Системы» ---------- */
+        /* ---------- вольтметр АКБ 12 В: OBD PID 42 и DID F442/402B/5853 (только чтение) ---------- */
+        let obdOffUntil = 0;
         const VOLT_CANDS = [
-            { kind: 'did', ecu: 0x12, did: 0xF442, factor: 0.001 },
-            { kind: 'did', ecu: 0x07, did: 0xF442, factor: 0.001 },
-            { kind: 'did', ecu: 0x18, did: 0xF442, factor: 0.001 },
             { kind: 'obd', ecu: 0x12, pid: 0x42, factor: 0.001 },
-            { kind: 'obd', ecu: 0x18, pid: 0x42, factor: 0.001 },
+            { kind: 'did', ecu: 0x12, did: 0xF442, factor: 0.001 },
             { kind: 'did', ecu: 0x12, did: 0x402B, factor: 0.00025, offset: 6, at: 2 },
             { kind: 'did', ecu: 0x12, did: 0x5853, factor: 0.001 },
+            { kind: 'did', ecu: 0x40, did: 0xF442, factor: 0.001 },
+            { kind: 'did', ecu: 0x1A, did: 0xF442, factor: 0.001 },
+            { kind: 'did', ecu: 0x18, did: 0xF442, factor: 0.001 },
+            { kind: 'obd', ecu: 0x18, pid: 0x42, factor: 0.001 },
+            { kind: 'did', ecu: 0x07, did: 0xF442, factor: 0.001 },
         ];
         function beValue(uds, at, bytes) {
             if (!uds || uds.length < at + bytes) return null;
             let n = 0;
             for (let i = 0; i < bytes; i++) n = n * 256 + uds[at + i];
             return n;
+        }
+        function obdData(uds, pid) {
+            if (!uds || uds[0] !== 0x41 || uds[1] !== pid) return null;
+            return uds.slice(2);
         }
         async function pollVolt() {
             if (voltBusy || panicked || !visible || page !== 3 || demoActive) return;
@@ -120,13 +176,15 @@ mgu.run({
             try {
                 const link = await scanner.getLink();
                 if (!link || !link.available || panicked || !visible || page !== 3) return;
-                link.wake();
                 const order = VOLT_CANDS.map((c, i) => i);
-                if (voltPick > 0) { order.splice(order.indexOf(voltPick), 1); order.unshift(voltPick); }
+                if (voltPick > 0 && order.indexOf(voltPick) > 0) { order.splice(order.indexOf(voltPick), 1); order.unshift(voltPick); }
                 for (const i of order) {
                     if (panicked || !visible || page !== 3) return;
                     const c = VOLT_CANDS[i];
-                    const uds = c.kind === 'did' ? await link.read(c.ecu, c.did, 700) : await link.obd(c.ecu, c.pid, 700);
+                    if (c.kind === 'obd' && Date.now() < obdOffUntil) continue;
+                    link.wake(c.ecu);
+                    const uds = c.kind === 'did' ? await link.read(c.ecu, c.did, 750) : await link.obd(c.ecu, c.pid, 750);
+                    if (uds && uds[0] === 0x7F && uds[1] === 0x01 && [0x11, 0x12, 0x31].indexOf(uds[2]) >= 0) obdOffUntil = Date.now() + 60000;
                     if (!uds || uds[0] === 0x7F) continue;
                     const at = (c.kind === 'did' ? 3 : 2) + (c.at || 0);
                     const raw = beValue(uds, at, 2);
@@ -143,38 +201,107 @@ mgu.run({
         }
         function scheduleVolt() {
             if (voltTimer) return;
-            voltTimer = setInterval(() => { if (visible && page === 3 && !panicked) pollVolt(); }, 8000);
+            voltTimer = setInterval(() => { if (visible && page === 3 && !panicked) pollVolt(); }, 4000);
             if (voltTimer.unref) voltTimer.unref();
         }
         scheduleVolt();
 
+        /* ---------- резервное чтение датчиков по OBD-II / DID, когда SOME/IP-сигналы не приходят ---------- */
+        async function pollFallback() {
+            if (fbBusy || panicked || !visible || demoActive || settings.get('demo') === 'on') return;
+            if ([0, 2, 3, 4].indexOf(page) < 0) return;
+            const need = (id, ms) => !telemetry.fresh(id, ms || 7000) && !fbFresh(id, ms || 7000);
+            if (!need('rpm', 4000) && !need('speed', 4000) && !need('coolant', 10000) && !need('oil', 10000) && !need('pedal', 8000) &&
+                !need('batteryPct', 15000) && !need('gearbox', 15000) && !need('boost', 8000) && !need('engineState', 8000)) return;
+            fbBusy = true;
+            try {
+                const link = await scanner.getLink();
+                if (!link || !link.available || panicked || !visible) return;
+                const obd = async (pid) => {
+                    if (Date.now() < obdOffUntil) return null;
+                    link.wake(0x12);
+                    const u = await link.obd(0x12, pid, 800);
+                    if (u && u[0] === 0x7F && u[1] === 0x01 && [0x11, 0x12, 0x31].indexOf(u[2]) >= 0) obdOffUntil = Date.now() + 60000;
+                    return u;
+                };
+                if (need('rpm', 4000) || need('speed', 4000) || need('engineState', 8000)) {
+                    let u = await obd(0x0C), b = obdData(u, 0x0C);
+                    if (b && b.length >= 2) {
+                        const rpm = ((b[0] << 8) | b[1]) / 4;
+                        fbPut('rpm', rpm);
+                        if (!telemetry.fresh('engineState', 8000)) fbPut('engineState', rpm > 300 ? 'running' : 'off');
+                    }
+                    u = await obd(0x0D); b = obdData(u, 0x0D);
+                    if (b && b.length >= 1) fbPut('speed', b[0]);
+                }
+                if (need('coolant', 10000)) { const b = obdData(await obd(0x05), 0x05); if (b && b.length >= 1) fbPut('coolant', b[0] - 40); }
+                if (need('oil', 10000)) { const b = obdData(await obd(0x5C), 0x5C); if (b && b.length >= 1) fbPut('oil', b[0] - 40); }
+                if (need('pedal', 8000)) { const b = obdData(await obd(0x49), 0x49); if (b && b.length >= 1) fbPut('pedal', Math.max(0, Math.min(100, b[0] * 100 / 255))); }
+                if (need('boost', 8000) && Date.now() >= obdOffUntil) {
+                    const bm = obdData(await obd(0x0B), 0x0B), bb = obdData(await obd(0x33), 0x33);
+                    if (bm && bb && bm.length >= 1 && bb.length >= 1) { const v = (bm[0] - bb[0]) / 100; if (v >= -1 && v <= 3) fbPut('boost', v); }
+                }
+                if (need('batteryPct', 15000)) {
+                    link.wake(0x12);
+                    let u = await link.read(0x12, 0x56F0, 800), soc = null;
+                    if (u && u[0] === 0x62 && u.length >= 4) { let x = u[3]; if (x > 127) x -= 256; if (x >= 1 && x <= 100) soc = x; }
+                    if (soc === null) { u = await link.read(0x12, 0x40AD, 800); if (u && u[0] === 0x62 && u.length >= 4 && u[3] <= 100) soc = u[3]; }
+                    if (soc !== null) fbPut('batteryPct', soc);
+                }
+                if (need('gearbox', 15000)) {
+                    link.wake(0x18);
+                    let u = await link.read(0x18, 0x6000, 800), t = null;
+                    if (u && u[0] === 0x62 && u.length >= 4 && u[3] > 0 && u[3] < 255) { const x = u[3] - 40; if (x >= -40 && x <= 160) t = x; }
+                    if (t === null) { u = await link.read(0x18, 0xDA12, 800); if (u && u[0] === 0x62 && u.length >= 4 && u[3] > 0 && u[3] < 255) { const x = u[3] - 48; if (x >= -40 && x <= 160) t = x; } }
+                    if (t !== null) fbPut('gearbox', t);
+                }
+            } catch (e) { log.warn('fallback poll: ' + e.message); }
+            finally { fbBusy = false; }
+        }
+        function scheduleFallback() {
+            if (fbTimer) return;
+            fbTimer = setInterval(() => { pollFallback(); }, 2500);
+            if (fbTimer.unref) fbTimer.unref();
+        }
+        scheduleFallback();
+
         /* ---------- обработчики кнопок ---------- */
         ui.onClick('BTN_SCAN', () => startScan());
         ui.onClick('BTN_DETAIL', () => {
-            if (page !== 1) { page = 1; return render(); }
+            if (page !== 1) { page = 1; faultDetail = false; return render(); }
+            syncView();
+            if (!faultDetail) { if (view.faults.length) return openFaultDetail(selected); return render(); }
             return readContextForSelected();
         });
         ui.onClick('BTN_PAGE', () => {
             syncView();
-            const per = faultPerPage();
-            const listPages = Math.max(1, Math.ceil(view.faults.length / per));
-            if (page === 1 && listPages > 1) { faultPage = (faultPage + 1) % listPages; return render(); }
+            if (page === 1) {
+                if (faultDetail) return moveFault(1);
+                if (changeFaultPage(1)) return render();
+            }
             setPage(page + 1); return render();
         });
         ui.onClick('BTN_PREV', () => {
             syncView();
-            const per = faultPerPage();
-            const listPages = Math.max(1, Math.ceil(view.faults.length / per));
-            if (page === 1 && listPages > 1) { faultPage = (faultPage + listPages - 1) % listPages; return render(); }
+            if (page === 1) {
+                if (faultDetail) return moveFault(-1);
+                if (changeFaultPage(-1)) return render();
+            }
             setPage(page - 1); return render();
         });
         ctx.onTab((i) => { setPage(i); return render(); });
+        if (ctx.onScroll) ctx.onScroll((dy) => {
+            if (page !== 1 || faultDetail) return false;
+            if (!dy) return false;
+            return changeFaultPage(dy > 0 ? 1 : -1);
+        });
         ui.onVisible((name, on) => {
             if (name !== 'MAIN') return;
             visible = !!on;
             if (!visible) scanner.cancel();
             else if (page === 1 && !scanner.scan && !scanner.busy && settings.get('autoScan') !== false) startScan();
             else if (page === 3) pollVolt();
+            if (visible) pollFallback();
         });
         if (ctx.onPanic) ctx.onPanic((on) => { panicked = !!on; if (on) scanner.cancel(); });
 
@@ -188,7 +315,7 @@ mgu.run({
         }
         function batteryColor(v) { return !U.isNum(v) ? T.dim : v < 35 ? CORAL : v < 50 ? AMBER : MINT; }
         function faultPerPage() { return perPageFor(lastH); }
-        function perPageFor(h) { return Math.max(4, Math.floor((h - 86 - 38) / 44)); }
+        function perPageFor(h) { return Math.max(4, Math.floor((h - 86 - 48) / 44)); }
         function fitLine(cv, s, size, width, font) {
             const o = font ? { font } : {};
             let str = String(s == null ? '' : s);
@@ -196,12 +323,12 @@ mgu.run({
             while (str.length > 4 && cv.textWidth(str + '...', size, o) > width) str = str.slice(0, -1);
             return str.trim() + '...';
         }
-        function wrapLines(cv, s, size, width, maxLines) {
-            const words = String(s || '').split(/\s+/), lines = [];
+        function wrapLines(cv, s, size, width, maxLines, font) {
+            const words = String(s || '').split(/\s+/), lines = [], opt = { font: font || 'label' };
             let line = '';
             for (const w of words) {
                 const test = line ? line + ' ' + w : w;
-                if (cv.textWidth(test, size, { font: 'label' }) <= width) line = test;
+                if (cv.textWidth(test, size, opt) <= width) line = test;
                 else { if (line) lines.push(line); line = w; if (lines.length >= maxLines) break; }
             }
             if (line && lines.length < maxLines) lines.push(line);
@@ -335,6 +462,8 @@ mgu.run({
             const all = view.faults, total = all.length;
             const listPages = Math.max(1, Math.ceil(total / per));
             if (faultPage >= listPages) faultPage = 0;
+            if (faultDetail && all[selected]) { drawFaultDetail(cv, h); return; }
+            faultDetail = false;
 
             /* левая сводка */
             const lx = X0, lw = 330, p = U.card(cv, lx, Y0, lw, h, { accent: 'M', r: 8 });
@@ -364,7 +493,7 @@ mgu.run({
             /* список */
             const listX = lx + lw + GAP, listW = 804, lp = U.card(cv, listX, Y0, listW, h, { accent: 'M', r: 8 });
             U.cardTitle(cv, lp.x, Y0 + 32, 'Коды ошибок', { accent: 'M' });
-            cv.text('Стр. ' + (faultPage + 1) + '/' + listPages + ' · всего ' + total, lp.right, Y0 + 32, 13, T.dim, { align: 'right' });
+            cv.text('Стр. ' + (faultPage + 1) + ' из ' + listPages + ' · всего ' + total, lp.right, Y0 + 32, 13, T.dim, { align: 'right' });
             const hx = lp.x, hw = lp.w;
             U.label(cv, 'Код', hx + 22, Y0 + 68, T.dim, 11, 'left', 1);
             U.label(cv, 'Блок', hx + 152, Y0 + 68, T.dim, 11, 'left', 1);
@@ -403,20 +532,28 @@ mgu.run({
                     if (diff && diff.fresh.has(f.addr + ':' + f.code)) { tag = 'НОВОЕ'; tc = MBLUE; }
                     cv.text(tag, hx + hw - 12, yy + 26, 11, tc, { font: 'bold', align: 'right', spacing: 0.6 });
                     if (r < per - 1) cv.line(hx + 20, yy + rowH - 3, hx + hw, yy + rowH - 3, 1, withAlpha(T.panelEdge, 0.45));
-                    if (cv.own && cv.target) cv.target(hx, yy, hw, rowH - 4, () => { selected = idx; }, 'fault-' + idx, 7);
+                    if (cv.own && cv.target) cv.target(hx, yy, hw, rowH - 4, () => openFaultDetail(idx), 'fault-' + idx, 7);
                 }
             }
-            const fy = Y0 + h - 15;
-            if (listPages > 1) cv.text('Листайте список кнопками страниц · вкладки переключают разделы', hx, fy, 12, T.dim);
-            else cv.text('Коснитесь строки или нажмите «Детали ошибки» для снимка данных', hx, fy, 12, T.dim);
+            if (listPages > 1) {
+                const fy = Y0 + h - 46, bw = 116, bh = 30;
+                U.button(cv, hx, fy, bw, bh, '< Назад', () => { if (changeFaultPage(-1)) return render(); }, { key: 'fault-prev', color: MBLUE, disabled: faultPage <= 0, size: 13 });
+                U.button(cv, hx + hw - bw, fy, bw, bh, 'Вперёд >', () => { if (changeFaultPage(1)) return render(); }, { key: 'fault-next', color: MBLUE, disabled: faultPage >= listPages - 1, size: 13 });
+                cv.text('Стр. ' + (faultPage + 1) + ' из ' + listPages, hx + hw / 2, fy + 20, 13, T.dim, { align: 'center' });
+                const viewH = per * rowH, barH = Math.max(24, Math.round(viewH * per / Math.max(total, per)));
+                const barY = rowStart + Math.round((viewH - barH) * faultPage / Math.max(1, listPages - 1));
+                if (cv.scroll !== undefined) cv.scroll = { y: rowStart, bar: { x: lp.right - 4, y: barY, w: 4, h: barH } };
+            } else {
+                cv.text(total ? 'Нажмите на ошибку — откроется полное описание и что она делает' : 'Листать нечего', hx, Y0 + h - 16, 12, T.dim);
+            }
 
-            /* детали */
+            /* краткая карточка справа (полное описание открывается нажатием на строку) */
             const dx = listX + listW + GAP, dw = W - X0 - dx, dp = U.card(cv, dx, Y0, dw, h, { accent: CORAL, r: 8 });
-            U.cardTitle(cv, dp.x, Y0 + 32, 'Детали ошибки', { accent: CORAL });
+            U.cardTitle(cv, dp.x, Y0 + 32, 'Кратко об ошибке', { accent: CORAL });
             const f = all[selected];
             if (!f) {
                 cv.text('Выберите ошибку', dp.x, Y0 + 110, 24, IVORY, { font: 'bold' });
-                const lines = ['Запустите сканирование, чтобы получить коды ошибок всех блоков.', 'Снимок и расширенные данные читаются только для выбранной ошибки и только по запросу.'];
+                const lines = ['Запустите сканирование, чтобы получить коды ошибок всех блоков.', 'Нажмите на строку списка — откроется полное описание ошибки и её влияние.'];
                 let ly = Y0 + 146;
                 lines.forEach((l) => { wrapLines(cv, l, 14, dp.w, 3).forEach((x) => { cv.text(x, dp.x, ly, 14, T.dim); ly += 20; }); ly += 8; });
                 U.label(cv, 'Только чтение · без записи и сброса', dp.x, Y0 + h - 22, MBLUE, 10, 'left', 0.8);
@@ -428,36 +565,104 @@ mgu.run({
             const sc = f.sev === 'crit' ? CORAL : f.sev === 'warn' ? AMBER : T.dim;
             U.pill(cv, dp.x, Y0 + 152, U.pillWidth(cv, f.label, 12), 24, f.label, sc, { size: 12 });
             cv.text('Байт статуса 0x' + hex(f.status) + ' · бит: ' + statusBitsOn(f.status) + '/8', dp.right, Y0 + 169, 11, T.dim, { align: 'right' });
-            cv.line(dp.x, Y0 + 190, dp.right, Y0 + 190, 1, withAlpha(T.panelEdge, 0.8));
-            const bits = M.statusBits(f.status);
-            bits.forEach((b, i) => {
-                const yy = Y0 + 214 + i * 19;
-                cv.circle(dp.x + 3, yy - 4, b.on ? 3.2 : 2.4, b.on ? sc : withAlpha(T.track, 0.98));
-                cv.text(fitLine(cv, b.name, 14, dp.w - 40), dp.x + 13, yy, 14, b.on ? IVORY : T.dim);
-                if (b.on) cv.text('ДА', dp.right, yy, 10, sc, { font: 'bold', align: 'right', spacing: 0.6 });
-            });
-            cv.line(dp.x, Y0 + 362, dp.right, Y0 + 362, 1, withAlpha(T.panelEdge, 0.8));
-            U.label(cv, 'Снимок и расширенные данные', dp.x, Y0 + 386, T.dim, 10, 'left', 0.9);
-            cv.text('Только чтение', dp.right, Y0 + 386, 10, MBLUE, { align: 'right' });
-            const ck = f.addr + ':' + f.code, cx2 = scanner.context && scanner.contextKey === ck ? scanner.context : null;
-            if (!cx2) {
-                cv.text('Читается по запросу для этой ошибки.', dp.x, Y0 + 410, 14, T.dim);
-                cv.text('Нажмите «Детали ошибки».', dp.x, Y0 + 428, 14, T.dim);
-            } else if (cx2.loading) {
-                cv.text('Чтение снимков...', dp.x, Y0 + 410, 14, AMBER);
-            } else if (cx2.error) {
-                cv.text(fitLine(cv, 'Не удалось прочитать данные ошибки', 13, dp.w), dp.x, Y0 + 410, 13, CORAL);
-            } else {
-                const lines = [];
-                if (!cx2.ids) lines.push(cx2.refused && cx2.refused.snapshots != null ? 'Список снимков отклонён (NRC 0x' + hex(cx2.refused.snapshots) + ')' : 'Блок не отдал список снимков');
-                else if (!cx2.snapshots.length) lines.push('Снимки не сохранены');
-                (cx2.snapshots || []).slice(0, 2).forEach((s) => lines.push('Снимок ' + s.record + ' · DID ' + hex(s.did || 0, 4) + ' · ' + fitLine(cv, M.bytesHex(s.data), 12, dp.w - 148)));
-                if (cx2.extended) lines.push('Расш. · ' + fitLine(cv, M.bytesHex(cx2.extended.data), 12, dp.w - 50));
-                if (!lines.length) lines.push('Нет данных контекста');
-                lines.slice(0, 3).forEach((l, i) => cv.text(l, dp.x, Y0 + 410 + i * 17, 12, i === 0 ? (cx2.demo ? AMBER : IVORY) : T.dim, { font: 'label' }));
-            }
+            cv.line(dp.x, Y0 + 188, dp.right, Y0 + 188, 1, withAlpha(T.panelEdge, 0.8));
+            const key = f.addr + ':' + f.code;
+            const d = (faultDescKey === key && faultDesc) ? faultDesc : scanner.describe(f.addr, f.code);
+            U.label(cv, 'Описание', dp.x, Y0 + 214, T.dim, 10, 'left', 0.9);
+            const dtxt = d.text ? ((d.possible ? 'Возможное описание: ' : '') + d.text) : 'Описание в локальной базе не найдено — нажмите, чтобы открыть карточку ошибки.';
+            let ly = Y0 + 238;
+            wrapLines(cv, dtxt, 15, dp.w, 3, 'bold').forEach((l) => { cv.text(l, dp.x, ly, 15, d.possible ? AMBER : IVORY, { font: 'bold' }); ly += 20; });
+            U.label(cv, 'Что это значит', dp.x, Y0 + 326, T.dim, 10, 'left', 0.9);
+            let ly2 = Y0 + 348;
+            wrapLines(cv, d.what, 13, dp.w, 3).forEach((l) => { cv.text(l, dp.x, ly2, 13, T.dim); ly2 += 17; });
+            U.button(cv, dp.x, Y0 + h - 52, dp.w, 36, 'Открыть полное описание', () => openFaultDetail(selected), { key: 'open-detail', primary: true, color: MBLUE, size: 13 });
         }
         function statusBitsOn(b) { let n = 0; for (let i = 0; i < 8; i++) if (b & (1 << i)) n++; return n; }
+        function statusMeaning(f) {
+            if (f.key === 'active') return 'Ошибка активна сейчас: неисправность присутствует в текущей поездке.';
+            if (f.key === 'pending') return 'Ошибка ожидает подтверждения: сбой был зафиксирован, но ещё не подтверждён.';
+            if (f.key === 'stored') return 'Ошибка сохранена в памяти блока как подтверждённая.';
+            return 'Ошибка в истории: сейчас не активна, но осталась в памяти блока.';
+        }
+
+        /** Полная карточка ошибки: описание из локальной базы, что это значит, что проверить, биты статуса и снимок. */
+        function drawFaultDetail(cv, h) {
+            const all = view.faults, f = all[selected];
+            if (!f) { faultDetail = false; return; }
+            const bottom = G.pageBottom(cv);
+            const sc = f.sev === 'crit' ? CORAL : f.sev === 'warn' ? AMBER : T.dim;
+            const cw = cv.textWidth(f.code, 40, { font: 'bold' });
+            /* верхняя строка */
+            U.button(cv, 44, 62, 168, 34, '< К списку', () => { faultDetail = false; return render(); }, { key: 'fault-back', color: MBLUE, size: 13 });
+            cv.text(f.code, 232, 96, 40, IVORY, { font: 'bold' });
+            const ux = 232 + cw + 22;
+            cv.text(fitLine(cv, ecuName(f.addr), 20, 560, 'bold'), ux, 90, 20, IVORY, { font: 'bold' });
+            cv.text('Адрес блока: 0x' + hex(f.addr) + ' · ошибка ' + (selected + 1) + ' из ' + all.length, ux, 110, 12, T.dim);
+            U.button(cv, 1262, 62, 118, 34, '< Пред.', () => moveFault(-1), { key: 'fault-prev-d', color: MBLUE, size: 13 });
+            U.button(cv, 1390, 62, 150, 34, 'След. >', () => moveFault(1), { key: 'fault-next-d', color: MBLUE, size: 13 });
+
+            const top = 128, ch = bottom - top - 8;
+            const key = f.addr + ':' + f.code;
+            const d = (faultDescKey === key && faultDesc) ? faultDesc : scanner.describe(f.addr, f.code);
+
+            /* левая карточка: описание и пояснение */
+            const lw = 980, lp = U.card(cv, X0, top, lw, ch, { accent: 'M', r: 8 });
+            U.cardTitle(cv, lp.x, top + 30, 'Описание ошибки', { accent: 'M' });
+            U.pill(cv, lp.right - U.pillWidth(cv, f.label, 12) - 210, top + 14, U.pillWidth(cv, f.label, 12), 24, f.label, sc, { size: 12 });
+            cv.text('Байт статуса 0x' + hex(f.status) + ' · бит: ' + statusBitsOn(f.status) + '/8', lp.right, top + 31, 11, T.dim, { align: 'right' });
+            let y = top + 66;
+            const descText = d.text ? ((d.possible ? 'Возможное описание: ' : '') + d.text) : 'Описание для этого кода в локальной базе не найдено. Ниже приведены биты статуса ISO 14229 и общие рекомендации.';
+            const dLines = wrapLines(cv, descText, 18, lp.w, 3, 'bold');
+            dLines.forEach((l) => { cv.text(l, lp.x, y, 18, d.possible ? AMBER : IVORY, { font: 'bold' }); y += 24; });
+            y += 8;
+            cv.line(lp.x, y - 10, lp.right, y - 10, 1, withAlpha(T.panelEdge, 0.8));
+            U.label(cv, 'Что это значит и на что влияет', lp.x, y + 12, MBLUE, 11, 'left', 1.0); y += 34;
+            const wLines = wrapLines(cv, d.what, 15, lp.w, 6);
+            wLines.forEach((l) => { cv.text(l, lp.x, y, 15, IVORY); y += 19; });
+            y += 10;
+            cv.line(lp.x, y - 8, lp.right, y - 8, 1, withAlpha(T.panelEdge, 0.8));
+            U.label(cv, 'Что проверить', lp.x, y + 12, AMBER, 11, 'left', 1.0); y += 32;
+            const cLines = wrapLines(cv, d.check, 15, lp.w, Math.max(2, Math.floor((lp.bottom - 24 - y) / 19)));
+            cLines.forEach((l) => { cv.text(l, lp.x, y, 15, T.dim); y += 19; });
+            const src = 'Источник: локальная база DTC (idrive7-apps)' + (d.variant ? ' · блок ' + d.variant : '') + ' · приложение только читает данные и не выполняет сброс/ремонт.';
+            cv.text(fitLine(cv, src, 10, lp.w), lp.x, lp.bottom, 10, T.dim);
+
+            /* правая карточка: статус, биты, снимок */
+            const rx = X0 + lw + GAP, rw = W - X0 - rx, rp = U.card(cv, rx, top, rw, ch, { accent: CORAL, r: 8 });
+            U.cardTitle(cv, rp.x, top + 30, 'Статус и данные', { accent: CORAL });
+            let ry = top + 58;
+            wrapLines(cv, statusMeaning(f), 13, rp.w, 2).forEach((l) => { cv.text(l, rp.x, ry, 13, f.key === 'active' ? CORAL : (f.key === 'pending' ? AMBER : T.dim)); ry += 18; });
+            ry += 8;
+            const bits = M.statusBits(f.status), colW = Math.floor((rp.w - 14) / 2);
+            bits.forEach((b, i) => {
+                const bx = rp.x + (i % 2) * (colW + 14), by = ry + Math.floor(i / 2) * 22;
+                cv.circle(bx + 3, by - 4, b.on ? 3.2 : 2.4, b.on ? sc : withAlpha(T.track, 0.98));
+                cv.text(fitLine(cv, b.name, 13, colW - 16), bx + 12, by, 13, b.on ? IVORY : T.dim);
+            });
+            ry += 4 * 22 + 12;
+            cv.line(rp.x, ry, rp.right, ry, 1, withAlpha(T.panelEdge, 0.8));
+            ry += 24;
+            U.label(cv, 'Снимок и расширенные данные', rp.x, ry, T.dim, 10, 'left', 0.9);
+            cv.text('Только чтение', rp.right, ry, 10, MBLUE, { align: 'right' });
+            ry += 22;
+            const cx2 = scanner.context && scanner.contextKey === key ? scanner.context : null;
+            const btnY = rp.bottom - 36;
+            if (cx2 && cx2.loading) cv.text('Чтение снимка...', rp.x, ry, 14, AMBER);
+            else if (cx2 && cx2.error) cv.text('Не удалось прочитать снимок (блок не ответил).', rp.x, ry, 13, CORAL);
+            else if (cx2) {
+                const lines = [];
+                if (!cx2.ids) lines.push(cx2.refused && cx2.refused.snapshots != null ? 'Список снимков отклонён (NRC 0x' + hex(cx2.refused.snapshots) + ')' : 'Блок не отдал список снимков');
+                else if (!cx2.snapshots.length) lines.push('Снимки блоком не сохранены');
+                (cx2.snapshots || []).slice(0, 3).forEach((s) => lines.push('Снимок ' + s.record + ' · DID ' + hex(s.did || 0, 4) + ' · ' + fitLine(cv, M.bytesHex(s.data), 12, rp.w - 158)));
+                if (cx2.extended) lines.push('Расш. · ' + fitLine(cv, M.bytesHex(cx2.extended.data), 12, rp.w - 56));
+                if (!lines.length) lines.push('Данных снимка нет');
+                lines.slice(0, 5).forEach((l, i) => cv.text(l, rp.x, ry + i * 17, 12, i === 0 ? (cx2.demo ? AMBER : IVORY) : T.dim));
+            } else {
+                cv.text('Снимок ещё не прочитан.', rp.x, ry, 13, T.dim);
+                cv.text('Нажмите кнопку ниже — блок отдаст записи (19 03/04/06).', rp.x, ry + 19, 13, T.dim);
+            }
+            U.button(cv, rp.x, btnY, rp.w, 34, (cx2 && cx2.loading) ? 'Чтение...' : 'Прочитать снимок', () => { scanner.context = null; scanner.contextKey = null; return scanner.readContext(f.addr, f.code); }, { key: 'ctx-read', color: MBLUE, disabled: !!(cx2 && cx2.loading), size: 13 });
+        }
 
         /* ================= ДАТЧИКИ ================= */
         function drawLive(cv, h) {

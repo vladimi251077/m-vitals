@@ -4,13 +4,16 @@
  * Demo data never touches the car: no signal requests, no diagnostic requests, no persistence.
  */
 const ECU_DEMO = [
-    { addr: 0x12, dtcs: [{ code: '1F0A80', status: 0x09 }, { code: '2E8D01', status: 0x08 }] },
+    { addr: 0x12, dtcs: [{ code: '29EB00', status: 0x09 }, { code: 'CD9763', status: 0x08 }, { code: '021200', status: 0x08 }, { code: '02120D', status: 0x04 }] },
     { addr: 0x29, dtcs: [{ code: '480A12', status: 0x08 }] },
     { addr: 0x40, dtcs: [{ code: '8040B1', status: 0x04 }] },
-    { addr: 0x60, dtcs: [{ code: '930C20', status: 0x28 }] },
-    { addr: 0x18, dtcs: [{ code: 'D3542A', status: 0x08 }] },
-    { addr: 0x5D, dtcs: [{ code: 'E11410', status: 0x20 }] },
+    { addr: 0x60, dtcs: [{ code: 'E12C3B', status: 0x09 }] },
+    { addr: 0x37, dtcs: [{ code: 'B7F500', status: 0x08 }] },
+    { addr: 0x61, dtcs: [{ code: '03178A', status: 0x20 }] },
 ];
+
+/** SGBD-варианты блоков для демо-режима (чтобы описания ошибок находились без запросов к авто). */
+const DEMO_VARIANTS = { 0x12: 'D83BX7C0', 0x29: '', 0x40: '', 0x60: 'KOMB_G11', 0x37: 'RAM01', 0x61: 'ATM' };
 
 const CC_DEMO = [
     { id: '12', name: 'Мало жидкости омывателя', colour: 'YELLOW', ecu: 0x40, reason: '1' },
@@ -32,7 +35,7 @@ function scan() {
 }
 
 function context(code) {
-    const base = parseInt(code, 16) || 0x1F0A80;
+    const base = parseInt(code, 16) || 0x29EB00;
     return {
         at: Date.now(), demo: true, ids: [1, 2], snapshots: [
             { status: 0x09, record: 1, count: 1, did: 0x1700, data: [((base >> 8) & 0xFF), base & 0xFF, 0x0B, 0xB8, 0x01, 0xF4] },
@@ -96,4 +99,4 @@ class Demo {
     }
 }
 
-module.exports = { Demo, ECU_DEMO, CC_DEMO, CBS_DEMO, scan, context };
+module.exports = { Demo, ECU_DEMO, DEMO_VARIANTS, CC_DEMO, CBS_DEMO, scan, context };
