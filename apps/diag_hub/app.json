@@ -1,14 +1,14 @@
 {
   "id": "diag_hub",
   "title": "Pulse Диагностика",
-  "description": "Диагностика в стиле BMW M, только чтение: ошибки всех блоков, датчики, АКБ 12 В, температуры, шины, ТО и перегрузки. Без записи в автомобиль.",
+  "description": "Диагностика в стиле BMW M, только чтение: ошибки всех блоков, датчики, АКБ 12 В, температуры, шины, ТО, перегрузки и виджет главного экрана. Без записи в автомобиль.",
   "texts": {
     "ru": {
       "title": "Pulse Диагностика",
-      "description": "Диагностика в стиле BMW M, только чтение: ошибки всех блоков, датчики, АКБ 12 В, температуры, шины, ТО и перегрузки. Без записи в автомобиль."
+      "description": "Диагностика в стиле BMW M, только чтение: ошибки всех блоков, датчики, АКБ 12 В, температуры, шины, ТО, перегрузки и виджет главного экрана. Без записи в автомобиль."
     }
   },
-  "version": "1.2.0",
+  "version": "1.3.0",
   "settingsTab": "Настройки",
   "vendor": "custom",
   "loggingId": "OAA1",
@@ -92,6 +92,21 @@
       "newCCMessage": "rs",
       "cbsDataServiceList": "rs",
       "cbsDataSBA": "rs"
+    }
+  },
+  "startWidget": {
+    "comment": "Home-screen widget, as BMW's Drive Recorder / Live Data widget: the big widget draws its own picture into BackgroundImage1 (384x256 logical, 2x pixels); the small widget uses the layout's text lines and progress bar. Content stays inside the HMI's cropped/faded edges (safe margins).",
+    "name": "Pulse",
+    "layout": "LT_Table_OnlineApps_DriveRecorderWidget",
+    "image": "BackgroundImage1",
+    "scale": 2,
+    "size": [384, 256],
+    "safe": [0.09, 0.10],
+    "cells": {
+      "ErrorInfo": [false, "Bool"],
+      "background": [true, "Bool"],
+      "ProgressbarVisible": [false, "Bool"],
+      "TextRecordings": ["", "Text"]
     }
   },
   "screens": [

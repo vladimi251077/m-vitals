@@ -20,8 +20,9 @@ const { FaultScanner } = require('./faults');
 const EngineView = require('./engine_view');
 const CarView = require('./car_view');
 const DEMO = require('./demo');
+const Widget = require('./widget');
 const { ECU } = require('./kit/ecus');
-const { withAlpha } = require('./kit/canvas');
+const { withAlpha, ScaledCanvas } = require('./kit/canvas');
 const hex = M.hex;
 
 const W = 1600, H = 520, X0 = 24, Y0 = 54, GAP = 14;
@@ -60,6 +61,10 @@ mgu.run({
         }
         function fbFresh(id, ms) { return !!fb.t[id] && Date.now() - fb.t[id] <= (ms || 8000); }
         function fbPut(id, v) { if (v === null || v === undefined || (typeof v === 'number' && !isFinite(v))) return; fb.v[id] = v; fb.t[id] = Date.now(); }
+        function refreshDemo() {
+            demoActive = demoLiveNow();
+            if (demoActive) demoSource.tick(demoState);
+        }
         function live(id) {
             if (demoActive) return demoState.live[id] === undefined ? null : demoState.live[id];
             const tt = (telemetry.t && telemetry.t[id]) || 0, ft = fb.t[id] || 0;
@@ -207,16 +212,21 @@ mgu.run({
         scheduleVolt();
 
         /* ---------- резервное чтение датчиков по OBD-II / DID, когда SOME/IP-сигналы не приходят ---------- */
+        const widgetShown = () => !!(ctx.widget && ctx.widget.active && ctx.widget.active());
+        const livePollPage = () => visible && [0, 2, 3, 4].indexOf(page) >= 0;
         async function pollFallback() {
-            if (fbBusy || panicked || !visible || demoActive || settings.get('demo') === 'on') return;
-            if ([0, 2, 3, 4].indexOf(page) < 0) return;
+            const livePage = livePollPage(), onWidget = widgetShown();
+            if (fbBusy || panicked || (!livePage && !onWidget) || demoActive || settings.get('demo') === 'on') return;
             const need = (id, ms) => !telemetry.fresh(id, ms || 7000) && !fbFresh(id, ms || 7000);
-            if (!need('rpm', 4000) && !need('speed', 4000) && !need('coolant', 10000) && !need('oil', 10000) && !need('pedal', 8000) &&
-                !need('batteryPct', 15000) && !need('gearbox', 15000) && !need('boost', 8000) && !need('engineState', 8000)) return;
+            const needRpm = livePage && (need('rpm', 4000) || need('speed', 4000) || need('engineState', 8000));
+            const needCoolant = need('coolant', 10000), needOil = need('oil', 10000);
+            const needPedal = livePage && need('pedal', 8000), needBoost = livePage && need('boost', 8000);
+            const needBattery = need('batteryPct', 15000), needGearbox = need('gearbox', 15000);
+            if (!needRpm && !needCoolant && !needOil && !needPedal && !needBoost && !needBattery && !needGearbox) return;
             fbBusy = true;
             try {
                 const link = await scanner.getLink();
-                if (!link || !link.available || panicked || !visible) return;
+                if (!link || !link.available || panicked || (!livePollPage() && !widgetShown())) return;
                 const obd = async (pid) => {
                     if (Date.now() < obdOffUntil) return null;
                     link.wake(0x12);
@@ -224,7 +234,7 @@ mgu.run({
                     if (u && u[0] === 0x7F && u[1] === 0x01 && [0x11, 0x12, 0x31].indexOf(u[2]) >= 0) obdOffUntil = Date.now() + 60000;
                     return u;
                 };
-                if (need('rpm', 4000) || need('speed', 4000) || need('engineState', 8000)) {
+                if (needRpm) {
                     let u = await obd(0x0C), b = obdData(u, 0x0C);
                     if (b && b.length >= 2) {
                         const rpm = ((b[0] << 8) | b[1]) / 4;
@@ -234,21 +244,21 @@ mgu.run({
                     u = await obd(0x0D); b = obdData(u, 0x0D);
                     if (b && b.length >= 1) fbPut('speed', b[0]);
                 }
-                if (need('coolant', 10000)) { const b = obdData(await obd(0x05), 0x05); if (b && b.length >= 1) fbPut('coolant', b[0] - 40); }
-                if (need('oil', 10000)) { const b = obdData(await obd(0x5C), 0x5C); if (b && b.length >= 1) fbPut('oil', b[0] - 40); }
-                if (need('pedal', 8000)) { const b = obdData(await obd(0x49), 0x49); if (b && b.length >= 1) fbPut('pedal', Math.max(0, Math.min(100, b[0] * 100 / 255))); }
-                if (need('boost', 8000) && Date.now() >= obdOffUntil) {
+                if (needCoolant) { const b = obdData(await obd(0x05), 0x05); if (b && b.length >= 1) fbPut('coolant', b[0] - 40); }
+                if (needOil) { const b = obdData(await obd(0x5C), 0x5C); if (b && b.length >= 1) fbPut('oil', b[0] - 40); }
+                if (needPedal) { const b = obdData(await obd(0x49), 0x49); if (b && b.length >= 1) fbPut('pedal', Math.max(0, Math.min(100, b[0] * 100 / 255))); }
+                if (needBoost && Date.now() >= obdOffUntil) {
                     const bm = obdData(await obd(0x0B), 0x0B), bb = obdData(await obd(0x33), 0x33);
                     if (bm && bb && bm.length >= 1 && bb.length >= 1) { const v = (bm[0] - bb[0]) / 100; if (v >= -1 && v <= 3) fbPut('boost', v); }
                 }
-                if (need('batteryPct', 15000)) {
+                if (needBattery) {
                     link.wake(0x12);
                     let u = await link.read(0x12, 0x56F0, 800), soc = null;
                     if (u && u[0] === 0x62 && u.length >= 4) { let x = u[3]; if (x > 127) x -= 256; if (x >= 1 && x <= 100) soc = x; }
                     if (soc === null) { u = await link.read(0x12, 0x40AD, 800); if (u && u[0] === 0x62 && u.length >= 4 && u[3] <= 100) soc = u[3]; }
                     if (soc !== null) fbPut('batteryPct', soc);
                 }
-                if (need('gearbox', 15000)) {
+                if (needGearbox) {
                     link.wake(0x18);
                     let u = await link.read(0x18, 0x6000, 800), t = null;
                     if (u && u[0] === 0x62 && u.length >= 4 && u[3] > 0 && u[3] < 255) { const x = u[3] - 40; if (x >= -40 && x <= 160) t = x; }
@@ -898,8 +908,7 @@ mgu.run({
 
         /* ---------- кадр ---------- */
         async function render() {
-            demoActive = demoLiveNow();
-            if (demoActive) demoSource.tick(demoState);
+            refreshDemo();
             syncView();
             if (U.isNum(val('gLong', 3000)) && U.isNum(val('gLat', 3000))) {
                 const now = Date.now();
@@ -916,6 +925,62 @@ mgu.run({
             G.frame(cv, T, TABS, page, badges);
             if (!render.n) { render.n = 1; log.info('first frame drawn'); }
             await ui.image('MAIN_GFX', cv);
+        }
+
+        /* ---------- виджет главного экрана ---------- */
+        const wcan = {}, wtext = {}, wlast = {};
+        function widgetData() {
+            refreshDemo();
+            syncView();
+            const U1 = units();
+            let faults;
+            if (scanner.scan) {
+                const c = view.counts;
+                faults = { hasScan: true, total: c.total, active: c.active, pending: c.pending, stored: c.stored, history: c.history, demo: !!scanner.scan.demo };
+            } else if (demoActive) {
+                const map = new Map(DEMO.scan().ecus.map((e) => [e.addr, { ok: true, nrc: null, dtcs: e.dtcs }]));
+                const c = M.collectFaults(map).counts;
+                faults = { hasScan: true, total: c.total, active: c.active, pending: c.pending, stored: c.stored, history: c.history, demo: true };
+            } else {
+                faults = { hasScan: false, total: 0, active: 0, pending: 0, stored: 0, history: 0, demo: false };
+            }
+            return {
+                coolant: val('coolant', 15000), oil: val('oil', 15000), gearbox: val('gearbox', 15000), batteryPct: val('batteryPct', 15000),
+                faults,
+                temp: U1.temp, tempU: U1.tempU,
+                tempLetter: settings.get('units') === 'imperial' ? 'F' : 'C',
+                demo: demoActive || faults.demo,
+            };
+        }
+        function widgetCells(inst, data) {
+            const cells = !inst.big ? Widget.smallCells(data) : {
+                Title: ['', 'Text'], TextRecordings: ['', 'Text'], TextCam: ['', 'Text'], TimeElapsed: ['', 'Text'], TimeRemaining: ['', 'Text'],
+                ProgressbarVisible: [false, 'Bool'], Progress: [0, 'Float'],
+            };
+            const prev = wtext[inst.spawnId] || (wtext[inst.spawnId] = {});
+            Object.keys(cells).forEach((k) => {
+                const v = JSON.stringify(cells[k][0]);
+                if (prev[k] === v) return;
+                prev[k] = v;
+                ctx.widget.set(inst.spawnId, k, cells[k][0], cells[k][1]);
+            });
+        }
+        function renderWidget(inst) {
+            if (!inst) return null;
+            if (!inst.visible && Date.now() - (wlast[inst.spawnId] || 0) < 3000) return null;
+            wlast[inst.spawnId] = Date.now();
+            const data = widgetData();
+            widgetCells(inst, data);
+            if (!inst.big) return null;
+            const sw = ctx.spec.startWidget || {}, size = sw.size || [384, 256];
+            const w = size[0], h = size[1], scale = sw.scale || 1, key = w + 'x' + h + '@' + scale;
+            const cv = (wcan[key] || (wcan[key] = new ScaledCanvas(w, h, scale))).clear([0, 0, 0, 0]);
+            Widget.drawBig(cv, w, h, data, { safe: sw.safe });
+            return cv.canvas;
+        }
+        if (ctx.widget) {
+            ctx.widget.loop(4, renderWidget);
+            ctx.widget.onChange((why) => { if (why === 'resized' || why === 'placed') Object.keys(wtext).forEach((k) => delete wtext[k]); });
         }
 
         ctx.loop('MAIN', 10, render);

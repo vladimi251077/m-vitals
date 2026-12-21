@@ -105,10 +105,17 @@ async function boot(dir, over) {
     require(path.join(APP, 'main.js'));
     const S = {}; SPEC.settings.forEach((s) => { S[s.key] = s.default; }); Object.assign(S, over || {});
     const clicks = {}, texts = []; let frame = null, last = null, tab = null;
+    const widget = { active: false, fn: null, fps: 0, cells: {}, changes: [] };
     const ctx = {
         ui: {
             onClick(n, fn) { clicks[n] = fn; }, text() {}, image: async () => {}, onVisible() {}, onFocus() {},
             isVisible: () => true, comp: () => null,
+        },
+        widget: {
+            ready: true, active: () => widget.active, instances: () => [],
+            onChange(fn) { widget.changes.push(fn); }, onTap() {},
+            set(spawnId, cell, value, type) { widget.cells[spawnId + ':' + cell] = { value, type }; return Promise.resolve(); },
+            loop(fps, fn) { widget.fps = fps; widget.fn = fn; }, image() {},
         },
         settings: { get: (k) => S[k], set(k, v) { S[k] = v; }, onChange() {}, display: (k) => String(S[k]) },
         log: { info() {}, warn() {}, error() {}, debug() {} }, spec: SPEC, dataDir: dir,
@@ -133,6 +140,13 @@ async function boot(dir, over) {
         press: (n) => { assert(clicks[n], 'handler ' + n); const r = clicks[n](); return r && r.then ? r : null; },
         targets: () => last.targets.map((x) => x.key),
         runTarget: async (key) => { const tg = last.targets.find((x) => x.key === key); assert(tg, 'target ' + key + ' (have ' + last.targets.map((x) => x.key).join(',') + ')'); await tg.run(); },
+        widget: {
+            setActive(v) { widget.active = !!v; },
+            resetCells() { Object.keys(widget.cells).forEach((k) => delete widget.cells[k]); },
+            draw: (inst) => widget.fn(inst),
+            cells: widget.cells,
+            get fps() { return widget.fps; },
+        },
     };
 }
 function clean(t) {
@@ -196,10 +210,48 @@ function clean(t) {
         t = await b.draw(); clean(t);
 
         // real-scan path must stay quiet without a link: demo off, no signals; scanner should fall back or report no units, never crash
-        const b2 = await boot(fs.mkdtempSync(path.join(os.tmpdir(), 'diaghub-')), { demo: 'off', autoScan: false });
+        const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'diaghub-'));
+        const b2 = await boot(dir2, { demo: 'off', autoScan: false });
         await b2.go(2); t = await b2.draw(); clean(t);
         assert(t.some((s) => /Ожидание данных/i.test(s)) || t.some((s) => /--/.test(s)), 'empty live page is graceful');
-        console.log('diag_hub: ' + allow.length + ' allowed requests, ' + deny.length + ' blocked, model checks, ' + 5 + ' pages rendered.');
+
+        // home-screen widget: big picture + small text cells, demo and real no-data paths
+        assert(SPEC.startWidget && SPEC.startWidget.layout === 'LT_Table_OnlineApps_DriveRecorderWidget', 'startWidget spec is present');
+        assert(SPEC.startWidget.scale === 2 && SPEC.startWidget.size[0] === 384 && SPEC.startWidget.size[1] === 256, 'widget picture is 384x256 at 2x');
+        b.widget.setActive(true);
+        b.widget.resetCells();
+        let wSmall = await b.widget.draw({ spawnId: 1, big: false, visible: true });
+        assert.strictEqual(wSmall, null, 'small widget is text cells, no picture');
+        const cell = (spawn, name) => b.widget.cells[spawn + ':' + name] && b.widget.cells[spawn + ':' + name].value;
+        assert.strictEqual(cell(1, 'Title'), 'Pulse');
+        assert(/^Coolant \d+C$/.test(cell(1, 'TextRecordings') || ''), 'small coolant: ' + cell(1, 'TextRecordings'));
+        assert(/^Oil \d+C$/.test(cell(1, 'TextCam') || ''), 'small oil: ' + cell(1, 'TextCam'));
+        assert(/^Gearbox \d+C$/.test(cell(1, 'TimeElapsed') || ''), 'small gearbox: ' + cell(1, 'TimeElapsed'));
+        assert(/^Faults 9 \| 12V \d+%$/.test(cell(1, 'TimeRemaining') || ''), 'small faults + battery: ' + cell(1, 'TimeRemaining'));
+        assert.strictEqual(cell(1, 'ProgressbarVisible'), true, 'small battery bar visible');
+        assert(cell(1, 'Progress') > 0.7 && cell(1, 'Progress') < 0.9, 'small battery progress: ' + cell(1, 'Progress'));
+        const big = await b.widget.draw({ spawnId: 2, big: true, visible: true });
+        assert(big && big.w === 768 && big.h === 512, 'big widget is 768x512 pixels');
+        assert(big.d.some((x) => x > 0), 'big widget draws a picture');
+        assert.strictEqual(cell(2, 'Title'), '', 'big widget hides the HMI title');
+        assert.strictEqual(b.widget.fps, 4, 'widget redraw rate');
+
+        // without demo and without a scan: graceful dashes, no invented values
+        b2.widget.setActive(true);
+        b2.widget.resetCells();
+        await b2.widget.draw({ spawnId: 1, big: false, visible: true });
+        const cell2 = (spawn, name) => b2.widget.cells[spawn + ':' + name] && b2.widget.cells[spawn + ':' + name].value;
+        assert.strictEqual(cell2(1, 'Title'), 'Pulse');
+        assert.strictEqual(cell2(1, 'TextRecordings'), 'Coolant --', 'real no-data coolant');
+        assert.strictEqual(cell2(1, 'TextCam'), 'Oil --', 'real no-data oil');
+        assert.strictEqual(cell2(1, 'TimeElapsed'), 'Gearbox --', 'real no-data gearbox');
+        assert.strictEqual(cell2(1, 'TimeRemaining'), 'Faults -- | 12V --%', 'real no-data faults+battery');
+        assert.strictEqual(cell2(1, 'ProgressbarVisible'), false, 'no battery bar without data');
+        const big2 = await b2.widget.draw({ spawnId: 2, big: true, visible: true });
+        assert(big2 && big2.w === 768 && big2.h === 512 && big2.d.some((x) => x > 0), 'big widget draws without vehicle data');
+        try { rmdir(dir2); } catch (e) { /* ignore */ }
+
+        console.log('diag_hub: ' + allow.length + ' allowed requests, ' + deny.length + ' blocked, model checks, ' + 5 + ' pages rendered, widget big+small.');
         console.log('M Vitals / Pulse Diagnostics read-only checks passed.');
     } finally {
         Module._load = load; global.setInterval = realSetInterval;
