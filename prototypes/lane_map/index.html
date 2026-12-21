@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lane Map — офлайн-прототип карты полос</title>
+<style>
+    :root {
+        --bg: #05070c;
+        --panel: #0c1119;
+        --panel2: #101824;
+        --line: rgba(130, 170, 230, 0.18);
+        --text: #edf4ff;
+        --dim: #8d9db5;
+        --blue: #4d9bff;
+        --red: #e7222e;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+        background: radial-gradient(ellipse at 50% 25%, #0c1a30 0%, #050912 48%, #020409 100%);
+        color: var(--text);
+        font: 14px/1.45 "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+        min-height: 100vh;
+    }
+    .top {
+        display: flex;
+        align-items: baseline;
+        gap: 16px;
+        padding: 22px 28px 8px;
+        max-width: 1520px;
+        margin: 0 auto;
+    }
+    .top h1 {
+        margin: 0;
+        font-size: 24px;
+        letter-spacing: 0.4px;
+        font-weight: 700;
+    }
+    .top .sub { color: var(--dim); font-size: 13px; }
+    .top .badge {
+        margin-left: auto;
+        border: 1px solid var(--line);
+        color: var(--dim);
+        border-radius: 999px;
+        padding: 5px 12px;
+        font-size: 12px;
+        white-space: nowrap;
+    }
+    .layout {
+        display: flex;
+        gap: 22px;
+        align-items: flex-start;
+        max-width: 1520px;
+        margin: 0 auto;
+        padding: 10px 28px 34px;
+    }
+    .stage { flex: 1 1 auto; min-width: 0; }
+    .view { display: none; }
+    body[data-view="hud"] .view-hud,
+    body[data-view="cluster"] .view-cluster,
+    body[data-view="both"] .view-hud,
+    body[data-view="both"] .view-cluster { display: block; }
+    body[data-view="both"] .view-hud { margin-bottom: 22px; }
+
+    .panel-label {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--dim);
+        font-size: 12px;
+        letter-spacing: 0.6px;
+        text-transform: uppercase;
+        margin: 0 0 8px 2px;
+    }
+    .panel-label b { color: var(--text); font-weight: 600; }
+    .panel-label .dot {
+        width: 22px; height: 3px; border-radius: 2px;
+        background: linear-gradient(90deg, #7fb8ff 0 33%, #2e6de0 33% 66%, #e7222e 66% 100%);
+    }
+    .windshield {
+        position: relative;
+        width: 800px;
+        max-width: 100%;
+        aspect-ratio: 800 / 480;
+        border-radius: 16px;
+        overflow: hidden;
+        border: 1px solid rgba(125, 170, 240, 0.20);
+        background:
+            radial-gradient(ellipse at 50% 0%, rgba(20, 51, 100, 0.72) 0%, rgba(5, 12, 26, 0.9) 42%, #02050b 78%),
+            #02050b;
+        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+    }
+    .windshield::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background:
+            radial-gradient(ellipse 60% 26% at 50% 68%, rgba(255, 190, 120, 0.08), transparent 70%),
+            radial-gradient(ellipse 38% 18% at 18% 64%, rgba(255, 70, 60, 0.05), transparent 70%),
+            radial-gradient(ellipse 38% 18% at 82% 64%, rgba(255, 70, 60, 0.05), transparent 70%);
+        pointer-events: none;
+    }
+    .windshield canvas {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        height: 100%;
+        display: block;
+    }
+    .cluster-frame {
+        width: 1088px;
+        max-width: 100%;
+        border-radius: 38px;
+        overflow: hidden;
+        border: 1px solid rgba(125, 170, 240, 0.20);
+        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.58);
+        background: #010308;
+    }
+    .cluster-frame canvas { width: 100%; height: auto; display: block; }
+
+    .controls {
+        flex: 0 0 292px;
+        position: sticky;
+        top: 16px;
+        background: linear-gradient(180deg, rgba(16, 24, 36, 0.96), rgba(8, 12, 19, 0.96));
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 16px;
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.38);
+    }
+    .controls h2 {
+        margin: 0 0 12px;
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.3px;
+    }
+    .seg {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1fr;
+        gap: 6px;
+        margin-bottom: 16px;
+    }
+    .seg button {
+        border: 1px solid var(--line);
+        background: rgba(255, 255, 255, 0.02);
+        color: var(--dim);
+        border-radius: 8px;
+        padding: 8px 4px;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        transition: background 0.15s, color 0.15s, border-color 0.15s;
+    }
+    .seg button:hover { color: var(--text); border-color: rgba(125, 170, 240, 0.45); }
+    .seg button.on {
+        color: #fff;
+        border-color: rgba(77, 155, 255, 0.7);
+        background: rgba(46, 109, 224, 0.22);
+    }
+    .field { margin: 12px 0; }
+    .field .row {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        color: var(--dim);
+        font-size: 12px;
+        margin-bottom: 5px;
+    }
+    .field .row b { color: var(--text); font-variant-numeric: tabular-nums; font-size: 13px; }
+    input[type="range"] {
+        width: 100%;
+        accent-color: #4d9bff;
+        height: 20px;
+        margin: 0;
+    }
+    .check {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 9px 0;
+        color: #cbd8ea;
+        font-size: 13px;
+        cursor: pointer;
+        user-select: none;
+    }
+    .check input { accent-color: #4d9bff; width: 15px; height: 15px; }
+    .buttons { display: grid; gap: 8px; margin-top: 14px; }
+    .btn {
+        border: 1px solid var(--line);
+        background: rgba(255, 255, 255, 0.03);
+        color: var(--text);
+        border-radius: 8px;
+        padding: 9px 12px;
+        font: inherit;
+        font-size: 13px;
+        cursor: pointer;
+        text-align: left;
+        transition: border-color 0.15s, background 0.15s;
+    }
+    .btn:hover { border-color: rgba(125, 170, 240, 0.55); background: rgba(77, 155, 255, 0.08); }
+    .btn.primary {
+        border-color: rgba(77, 155, 255, 0.55);
+        background: rgba(46, 109, 224, 0.22);
+    }
+    .note {
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+        color: var(--dim);
+        font-size: 12px;
+        line-height: 1.5;
+    }
+    .note b { color: #cbd8ea; font-weight: 600; }
+    .note code {
+        color: #9dc8ff;
+        font-family: Consolas, "SFMono-Regular", Menlo, monospace;
+        font-size: 11px;
+    }
+
+    /* clean screenshot modes */
+    body.clean { background: #020409; min-height: 0; overflow: hidden; }
+    body.clean .top,
+    body.clean .controls,
+    body.clean .panel-label { display: none !important; }
+    body.clean .layout { padding: 0; margin: 0; max-width: none; display: block; }
+    body.clean .stage { width: 100%; }
+    body.clean[data-view="hud"] {
+        background:
+            radial-gradient(ellipse at 50% 0%, #12315f 0%, #071426 40%, #03070f 74%, #010307 100%);
+    }
+    body.clean[data-view="hud"] .windshield {
+        width: 800px; height: 480px; max-width: none; aspect-ratio: auto;
+        border: 0; border-radius: 0; box-shadow: none; background: transparent;
+        overflow: hidden;
+    }
+    body.clean[data-view="hud"] .windshield::before { display: none; }
+    body.clean[data-view="cluster"] .cluster-frame {
+        width: 1088px; height: 480px; max-width: none;
+        border: 0; border-radius: 0; box-shadow: none; background: #010308;
+    }
+    body.clean[data-view="cluster"].rounded .cluster-frame { border-radius: 38px; }
+    body.clean[data-view="cluster"] { background: #000; }
+    body.clean[data-view="both"] {
+        background: radial-gradient(ellipse at 50% 0%, #0a1a30 0%, #040812 55%, #020409 100%);
+        padding: 26px;
+    }
+    body.clean[data-view="both"] .layout { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+    body.clean[data-view="both"] .view { display: block; }
+    body.clean[data-view="both"] .windshield {
+        width: 800px; height: 480px; max-width: none; aspect-ratio: auto;
+        border: 1px solid rgba(125, 170, 240, 0.20); border-radius: 16px;
+        margin: 0 auto;
+    }
+    body.clean[data-view="both"] .cluster-frame { width: 1088px; height: 480px; max-width: none; border-radius: 38px; margin: 0 auto; }
+    body.clean[data-view="both"] .view-hud { margin-bottom: 0; }
+
+    @media (max-width: 1180px) {
+        .layout { flex-direction: column; }
+        .controls { position: static; width: 100%; flex: none; }
+        .stage { width: 100%; }
+    }
+</style>
+</head>
+<body data-view="both">
+    <div class="top">
+        <h1>Lane Map</h1>
+        <span class="sub">офлайн-прототип 3D-карты полос для HUD и центра приборки</span>
+        <span class="badge">только визуализация · к машине не подключено</span>
+    </div>
+
+    <div class="layout">
+        <div class="stage">
+            <section class="view view-hud">
+                <div class="panel-label"><span class="dot"></span><b>HUD</b> · слой 800×480 · видимая зона 560×280 (x 120, y 100)</div>
+                <div class="windshield"><canvas id="hudCanvas" width="800" height="480"></canvas></div>
+            </section>
+            <section class="view view-cluster">
+                <div class="panel-label"><span class="dot"></span><b>Центр приборной панели</b> · target map · 1088×480</div>
+                <div class="cluster-frame"><canvas id="clusterCanvas" width="1088" height="480"></canvas></div>
+            </section>
+        </div>
+
+        <aside class="controls">
+            <h2>Прототип</h2>
+            <div class="seg" id="viewSeg">
+                <button type="button" data-view="hud">HUD</button>
+                <button type="button" data-view="cluster">Приборка</button>
+                <button type="button" data-view="both" class="on">Оба</button>
+            </div>
+
+            <div class="field">
+                <div class="row"><span>Скорость</span><b><span id="speedVal">0</span> км/ч</b></div>
+                <input id="speed" type="range" min="0" max="160" step="1" value="0">
+            </div>
+            <div class="field">
+                <div class="row"><span>Поворот (руль)</span><b><span id="steerVal">0</span>%</b></div>
+                <input id="steer" type="range" min="-100" max="100" step="1" value="0">
+            </div>
+
+            <label class="check"><input id="auto" type="checkbox" checked> Авто-демо (машина «едет»)</label>
+            <label class="check"><input id="hudOverlay" type="checkbox" checked> Скорость и знак на HUD (демо)</label>
+            <label class="check"><input id="debug" type="checkbox"> Показать видимую зону</label>
+
+            <div class="buttons">
+                <button class="btn primary" id="resetBtn" type="button">Сбросить в 0</button>
+                <button class="btn" id="saveHud" type="button">Скачать HUD PNG (800×480, альфа)</button>
+                <button class="btn" id="saveCluster" type="button">Скачать карту приборки PNG</button>
+            </div>
+
+            <div class="note">
+                <b>Что это.</b> Перспективная сетка полос, синяя выбранная полоса, машина и разметка.<br><br>
+                <b>Для машины.</b> Слой <code>map</code> (1088×480) и <code>hud</code> (800×480) рисуется через
+                <code>cluster-render</code>. Сейчас это офлайн-макет: данные синтетические, к автомобилю ничего не подключено.<br><br>
+                <b>Ограничение.</b> Реальная геометрия полос от KAFAS недоступна; слой можно вести по скорости и рулю
+                либо по данным навигации, но это не заменяет штатный Assisted Driving View.
+            </div>
+        </aside>
+    </div>
+
+<script src="lane_map.js"></script>
+<script>
+(function () {
+    'use strict';
+    const $ = (id) => document.getElementById(id);
+    const params = new URLSearchParams(location.search);
+    const num = (v, d) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+    const clean = params.get('clean') === '1';
+    const view = ['hud', 'cluster', 'both'].includes(params.get('view')) ? params.get('view') : (clean ? 'both' : 'both');
+    if (clean) document.body.classList.add('clean');
+    if (params.get('rounded') === '1') document.body.classList.add('rounded');
+    document.body.dataset.view = view;
+
+    const hudCanvas = $('hudCanvas');
+    const clusterCanvas = $('clusterCanvas');
+    const hudCtx = hudCanvas.getContext('2d');
+    const clusterCtx = clusterCanvas.getContext('2d');
+
+    const initial = {
+        speed: clamp(num(params.get('speed'), 0), 0, 160),
+        steer: clamp(num(params.get('steer'), 0), -100, 100),
+        phase: num(params.get('phase'), 0),
+        auto: params.has('animate') ? params.get('animate') === '1' : (!clean && !params.has('speed')),
+        overlay: params.has('overlay') ? params.get('overlay') === '1' : true,
+        debug: params.get('debug') === '1',
+    };
+
+    const state = {
+        speed: initial.speed,
+        steer: initial.steer,
+        phase: initial.phase,
+        auto: initial.auto,
+        overlay: initial.overlay,
+        debug: initial.debug,
+        t: 0,
+        last: 0,
+    };
+
+    $('speed').value = String(Math.round(state.speed));
+    $('steer').value = String(Math.round(state.steer));
+    $('auto').checked = state.auto;
+    $('hudOverlay').checked = state.overlay;
+    $('debug').checked = state.debug;
+    syncLabels();
+
+    document.querySelectorAll('#viewSeg button').forEach((btn) => {
+        btn.classList.toggle('on', btn.dataset.view === view);
+        btn.addEventListener('click', () => {
+            document.body.dataset.view = btn.dataset.view;
+            document.querySelectorAll('#viewSeg button').forEach((b) => b.classList.toggle('on', b === btn));
+            render();
+        });
+    });
+
+    function syncLabels() {
+        $('speedVal').textContent = String(Math.round(state.speed));
+        $('steerVal').textContent = String(Math.round(state.steer));
+    }
+
+    function applyStatic() {
+        if (!state.auto) {
+            state.speed = Number($('speed').value);
+            state.steer = Number($('steer').value);
+        }
+        state.overlay = $('hudOverlay').checked;
+        state.debug = $('debug').checked;
+        syncLabels();
+    }
+
+    function render() {
+        const common = {
+            speed: state.speed,
+            steer: state.steer / 100,
+            phase: state.phase,
+            hudOverlay: state.overlay,
+            limit: 60,
+            debug: state.debug,
+        };
+        LaneMap.drawHud(hudCtx, common);
+        LaneMap.drawCluster(clusterCtx, Object.assign({}, common, { hudOverlay: false }));
+    }
+
+    let raf = 0;
+    function tick(now) {
+        if (!state.auto) { raf = 0; return; }
+        if (!state.last) state.last = now;
+        const dt = Math.min(0.05, (now - state.last) / 1000);
+        state.last = now;
+        state.t += dt;
+        const t = state.t;
+        state.speed = clamp(66 + 38 * Math.sin(t * 0.43) + 7 * Math.sin(t * 1.07), 0, 150);
+        state.steer = 100 * clamp(0.44 * Math.sin(t * 0.36) + 0.17 * Math.sin(t * 0.81) + 0.06, -0.92, 0.92);
+        state.phase = (state.phase + (state.speed / 3.6) * dt) % LaneMap.GRID;
+        $('speed').value = String(Math.round(state.speed));
+        $('steer').value = String(Math.round(state.steer));
+        syncLabels();
+        render();
+        raf = requestAnimationFrame(tick);
+    }
+
+    function startAuto() {
+        if (raf) return;
+        state.last = 0;
+        raf = requestAnimationFrame(tick);
+    }
+    function stopAuto() {
+        if (raf) cancelAnimationFrame(raf);
+        raf = 0;
+    }
+
+    $('speed').addEventListener('input', () => {
+        state.auto = false; $('auto').checked = false; stopAuto();
+        state.speed = Number($('speed').value); syncLabels(); render();
+    });
+    $('steer').addEventListener('input', () => {
+        state.auto = false; $('auto').checked = false; stopAuto();
+        state.steer = Number($('steer').value); syncLabels(); render();
+    });
+    $('auto').addEventListener('change', () => {
+        state.auto = $('auto').checked;
+        if (state.auto) startAuto(); else { stopAuto(); applyStatic(); render(); }
+    });
+    $('hudOverlay').addEventListener('change', () => { state.overlay = $('hudOverlay').checked; render(); });
+    $('debug').addEventListener('change', () => { state.debug = $('debug').checked; render(); });
+    $('resetBtn').addEventListener('click', () => {
+        state.auto = false; $('auto').checked = false; stopAuto();
+        state.speed = 0; state.steer = 0; state.phase = 0;
+        $('speed').value = '0'; $('steer').value = '0';
+        syncLabels(); render();
+    });
+
+    function download(canvas, name) {
+        canvas.toBlob((blob) => {
+            const a = document.createElement('a');
+            const url = URL.createObjectURL(blob);
+            a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+        }, 'image/png');
+    }
+    $('saveHud').addEventListener('click', () => {
+        const c = document.createElement('canvas'); c.width = 800; c.height = 480;
+        const ctx = c.getContext('2d');
+        LaneMap.drawHud(ctx, { speed: state.speed, steer: state.steer / 100, phase: state.phase, hudOverlay: false, debug: false });
+        download(c, 'lane-map-hud-800x480.png');
+    });
+    $('saveCluster').addEventListener('click', () => {
+        const c = document.createElement('canvas'); c.width = 1088; c.height = 480;
+        const ctx = c.getContext('2d');
+        LaneMap.drawCluster(ctx, { speed: state.speed, steer: state.steer / 100, phase: state.phase, hudOverlay: false, debug: false });
+        download(c, 'lane-map-cluster-1088x480.png');
+    });
+
+    render();
+    if (state.auto) startAuto();
+})();
+</script>
+</body>
+</html>

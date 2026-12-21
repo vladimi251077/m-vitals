@@ -79,6 +79,10 @@
 - **Приборная панель и HUD.** [Maps on cluster](https://github.com/robertnisipeanu/idrive-apps/blob/main/apps/robertn_waze_cluster/README.md)
   использует данные проекции, поддерживает Яндекс Карты через CarPlay и включает
   патч. HUD экспериментален. Это не готовый API вывода нашей OAP-карты.
+  Внешний вид 3D-сетки полос для целей `map` (1088×480) и `hud` (800×480) можно
+  посмотреть в офлайн-прототипе [`prototypes/lane_map`](../../prototypes/lane_map/README.md):
+  Canvas 2D, синтетические данные, к автомобилю не подключается. Реальная геометрия
+  полос от KAFAS/Assisted Driving View в нём не используется.
   Для штатной интеграции исследовать
   [CarPlay Navigation](https://developer.apple.com/documentation/carplay/navigation-apps)
   и [Android for Cars](https://developer.android.com/training/cars/apps/navigation).
