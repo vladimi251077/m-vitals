@@ -1,0 +1,63 @@
+{
+  "id": "bmw_mgu_hud_pro",
+  "title": "BMW-MGU HUD Pro",
+  "description": "Компактная демонстрация манёвров. Экран iDrive.",
+  "version": "0.1.0",
+  "vendor": "BMW-MGU",
+  "mguHmi": [
+    "ID7"
+  ],
+  "loggingId": "BMHP",
+  "iconGlyph": "HUD",
+  "requires": {
+    "idrive7-renderd": "2.1.18",
+    "mgu-inputgate": "1.1.0"
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "BMW-MGU HUD Pro",
+      "buttons": [
+        [
+          "BTN_1",
+          "Демо / источник"
+        ],
+        [
+          "BTN_2",
+          "Сценарий"
+        ],
+        [
+          "BTN_3",
+          "Следующий"
+        ],
+        [
+          "BTN_4",
+          "Скрыть"
+        ],
+        [
+          "BTN_5",
+          "Сброс"
+        ]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "layout",
+      "label": "Экран",
+      "type": "choice",
+      "default": "full",
+      "options": [
+        [
+          "full",
+          "Полный экран"
+        ],
+        [
+          "standard",
+          "Стандартный"
+        ]
+      ]
+    }
+  ]
+}

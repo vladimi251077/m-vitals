@@ -10,6 +10,9 @@ an app store for BMW iDrive 7 / iDrive 8 head units.
 | `bmw_mgu_redline` | app | BMW-MGU Redline 0.1.0, rev counter, shift cues and shift history on the central display |
 | `bmw_mgu_live_data` | app | BMW-MGU Live Data 0.1.0, configurable instruments and trip history |
 | `bmw_mgu_navigation` | app | BMW-MGU Навигация (демо) 0.1.0, fictional map and simulated routes |
+| `bmw_mgu_hud_pro` | app | BMW-MGU HUD Pro 0.1.0, a demonstration on the central display |
+| `bmw_mgu_service_log` | app | BMW-MGU Service / Drive Log 0.1.0, local service and trip records |
+| `bmw_mgu_winter_health` | app | BMW-MGU Winter / Health 0.1.0, temperatures, charge and tyre display |
 | `idrive7-renderd` | tool | GPU renderer (community `mgu-renderd`), `mguProvides: renderer` |
 | `mgu-inputgate` | tool | controller gate, `needs: renderer` |
 
@@ -31,6 +34,16 @@ This is the simplest way: the Store builds the app from source on the head unit.
 The **BMW-MGU Навигация (демо)** entry works the same way. It uses a fictional map,
 does not require network access, and leaves BMW navigation untouched. See the
 [navigation notes](bmw-mgu/NAVIGATION.md) for the simulator and Yandex licensing.
+
+The **HUD Pro**, **Service / Drive Log** and **Winter / Health** entries are built the
+same way from the branch. HUD Pro demonstrates guidance on the central display,
+with no output to the windshield or instrument cluster. Service keeps its journal
+on the unit and requires a fresh zero-speed reading to request DME faults. Winter
+shows unavailable signals as dashes and has a separate demo mode.
+
+For an offline package check of these apps, run
+`python kit/tools/build_bmw_mgu_id7.py bmw_mgu_hud_pro --no-sdk`. Substitute
+`bmw_mgu_service_log` or `bmw_mgu_winter_health` for the other entries.
 
 The BMW-MGU entries are separate iDrive 7 apps in the Branch catalog. BMW-MGU includes a
 manual read of DME faults that requires a fresh zero-speed reading. Redline is for the

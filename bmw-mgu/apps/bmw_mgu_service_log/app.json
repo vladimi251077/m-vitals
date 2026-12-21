@@ -1,0 +1,121 @@
+{
+  "id": "bmw_mgu_service_log",
+  "title": "BMW-MGU Service / Drive Log",
+  "description": "Личный журнал обслуживания и поездок.",
+  "version": "0.1.0",
+  "vendor": "BMW-MGU",
+  "mguHmi": [
+    "ID7"
+  ],
+  "loggingId": "BMSL",
+  "iconGlyph": "LOG",
+  "requires": {
+    "idrive7-renderd": "2.1.18",
+    "mgu-inputgate": "1.1.0"
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "BMW-MGU Service / Drive Log",
+      "buttons": [
+        [
+          "BTN_1",
+          "Раздел"
+        ],
+        [
+          "BTN_2",
+          "Категория"
+        ],
+        [
+          "BTN_3",
+          "Подготовить"
+        ],
+        [
+          "BTN_4",
+          "Подтвердить"
+        ],
+        [
+          "BTN_5",
+          "Копия JSON"
+        ]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "layout",
+      "label": "Экран",
+      "type": "choice",
+      "default": "full",
+      "options": [
+        [
+          "full",
+          "Полный экран"
+        ],
+        [
+          "standard",
+          "Стандартный"
+        ]
+      ]
+    },
+    {
+      "key": "intervalMonths",
+      "label": "Личный интервал, мес.",
+      "type": "number",
+      "default": 0,
+      "steps": [
+        0,
+        3,
+        6,
+        12,
+        24,
+        36
+      ]
+    },
+    {
+      "key": "intervalKm",
+      "label": "Личный интервал, км",
+      "type": "number",
+      "default": 0,
+      "steps": [
+        0,
+        5000,
+        7500,
+        10000,
+        15000,
+        20000
+      ]
+    }
+  ],
+  "signals": {
+    "de.bmw.infrastructure.VehicleCondition": {
+      "_optional": "diagnostic sleep guard (vehicle state)",
+      "VehicleCondition": "rs",
+      "vehicleConditionNoCrc": "rs"
+    },
+    "de.bmw.infotainment.lifecycle.lifecycle.Lifecycle": {
+      "_optional": "diagnostic sleep guard (display power)",
+      "_instances": "Front",
+      "powerStateDetailed": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "_optional": "fresh stationary gate",
+      "statusCarSpeed2": "rs"
+    },
+    "de.bmw.infotainment.KombiIF": {
+      "_optional": "odometer",
+      "statusRangeTankStatus": "rs"
+    },
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_optional": "read DME fault memory",
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": [
+        "sendTasuRequest"
+      ],
+      "_broadcasts": [
+        "sendTasuResponse"
+      ]
+    }
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "id": "bmw_mgu_winter_health",
+  "title": "BMW-MGU Winter / Health",
+  "description": "Температуры, заряд АКБ, шины и отдельное демо.",
+  "version": "0.1.0",
+  "vendor": "BMW-MGU",
+  "mguHmi": [
+    "ID7"
+  ],
+  "loggingId": "BMWH",
+  "iconGlyph": "12V",
+  "requires": {
+    "idrive7-renderd": "2.1.18",
+    "mgu-inputgate": "1.1.0"
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "BMW-MGU Winter / Health",
+      "buttons": [
+        [
+          "BTN_1",
+          "BMW / Демо"
+        ],
+        [
+          "BTN_2",
+          "бар / кПа"
+        ]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "layout",
+      "label": "Экран",
+      "type": "choice",
+      "default": "full",
+      "options": [
+        [
+          "full",
+          "Полный экран"
+        ],
+        [
+          "standard",
+          "Стандартный"
+        ]
+      ]
+    }
+  ],
+  "signals": {
+    "de.bmw.infotainment.vehicle.CDS": {
+      "_optional": "temperatures and indicated battery charge",
+      "statusEngineTemperature": "rs",
+      "statusBattery2": "rs"
+    },
+    "de.bmw.infrastructure.EnvironmentalInformation": {
+      "_optional": "outside temperature",
+      "ExteriorTemperature": "rs"
+    },
+    "de.bmw.infotainment.vehicle.TPMS": {
+      "_optional": "tyres",
+      "statusTyreTemperature": "rs",
+      "statusTyrePressure": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle": {
+      "_optional": "pressure unit required for interpreting TPMS",
+      "statusNewCurrentUnitsStatusExt": "rs"
+    }
+  }
+}
