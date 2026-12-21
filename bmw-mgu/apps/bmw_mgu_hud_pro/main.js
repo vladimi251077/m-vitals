@@ -69,11 +69,11 @@ function liveCue(turn) {
 }
 
 function create(ctx) {
-    let demo = false, shown = true, scenario = 0, index = 0;
+    let demo = false, scenario = 0, index = 0, help = false;
     let visible = ctx.ui.isVisible('MAIN'), last = '';
     const source = carplay.client(ctx.signals, carplay.monotonic);
     function sync() {
-        if (ctx.app && visible && shown && !demo) source.open();
+        if (ctx.app && visible && !demo) source.open();
         else source.close();
     }
     ctx.ui.onVisible((name, value) => {
@@ -82,22 +82,22 @@ function create(ctx) {
         sync();
     });
     sync();
-    const active = () => demo && shown && frames[index] > 0;
+    const active = () => demo && frames[index] > 0;
     return {
         title: 'HUD Pro · CarPlay',
         status: () => (demo ? 'ДЕМОНСТРАЦИЯ · СИНТЕТИЧЕСКИЙ МАРШРУТ' : 'CarPlay · проверка совместимости') + '  ·  Экран iDrive',
         actions: () => [
-            { label: demo ? 'Режим CarPlay' : 'Запустить демо', run: () => { demo = !demo; index = 0; shown = true; sync(); } },
-            { label: 'Сценарий демо', run: () => { if (demo) { scenario = (scenario + 1) % routeKeys.length; index = 0; } } },
-            { label: 'Следующий шаг', run: () => { if (active()) index++; } },
-            { label: shown ? 'Скрыть' : 'Показать', run: () => { shown = !shown; sync(); } },
-            { label: 'Сброс демо', run: () => { if (demo) { scenario = 0; index = 0; shown = true; } } }
+            { label: demo ? 'Включить CarPlay' : 'CarPlay активен', run: () => { demo = false; help = false; sync(); } },
+            { label: demo ? 'Демо активно' : 'Включить демо', run: () => { demo = true; index = 0; help = false; sync(); } },
+            { label: demo ? 'След. сценарий' : 'Переподключить', run: () => { if (demo) { scenario = (scenario + 1) % routeKeys.length; index = 0; } else { source.close(); sync(); } } },
+            { label: demo ? 'След. шаг' : help ? 'К маршруту' : 'Инструкция', run: () => { if (demo) { if (active()) index++; } else help = !help; } },
+            { label: demo ? 'Сброс демо' : 'Сброс экрана', run: () => { if (demo) { scenario = 0; index = 0; } else { help = false; source.close(); sync(); } } }
         ],
         tick() {
             source.poll();
             const v = source.view();
             const turn = v.turn;
-            const next = turn ? [v.status, turn.kind, turn.dir, turn.exit, turn.flag, turn.dist, turn.unit].join('|') : v.status;
+            const next = turn ? [v.status, turn.kind, turn.dir, turn.exit, turn.flag, turn.dist, turn.unit, turn.road].join('|') : v.status;
             if (next === last) return false;
             last = next;
             return !demo;
@@ -105,17 +105,28 @@ function create(ctx) {
         draw(cv) {
             if (!demo) {
                 const v = source.view(), cue = liveCue(v.turn);
-                if (!shown || !cue) {
-                    text(cv, !shown ? 'Подсказка скрыта' : v.turn ? 'Жду пригодный манёвр от CarPlay' : v.status, 24, 272, 42);
+                if (help) {
+                    text(cv, '1. Подключите iPhone и запустите маршрут в CarPlay.', 65, 204, 31);
+                    text(cv, '2. Откройте HUD Pro, выберите CarPlay.', 65, 252, 31);
+                    text(cv, '3. При отсутствии данных: Переподключить.', 65, 300, 31);
+                    text(cv, v.status, 65, 350, 25, colors.dim);
+                    return;
+                }
+                if (!cue) {
+                    text(cv, v.turn ? 'Жду пригодный манёвр от CarPlay' : v.status, 65, 230, 36);
+                    text(cv, 'Маршрут: Яндекс / Apple Maps · приложение CarPlay на телефоне', 65, 282, 25, colors.dim);
+                    text(cv, 'Не показываем данные, которых нет. Демо включается отдельно.', 65, 325, 22, colors.dim);
                     return;
                 }
                 if (cue.shape) arrow(cv, 360, 165, cue.shape, colors.cyan, 1.8);
                 text(cv, cue.distance, 530, 237, 64, colors.text, { font: 'bold' });
                 text(cv, cue.label, 536, 291, 36);
+                if (v.turn.road) text(cv, String(v.turn.road).replace(/[\x00-\x1f\x7f]/g, '').slice(0, 40), 536, 334, 26, colors.dim);
+                text(cv, 'Без карты · полосы и пробки только при наличии данных', 536, 385, 22, colors.dim);
                 return;
             }
             if (!active()) {
-                text(cv, shown ? 'Маршрут завершён' : 'Подсказка скрыта', 24, 272, 42);
+                text(cv, 'Демо завершено', 24, 272, 42);
                 return;
             }
             const key = routeKeys[scenario], sample = routes[key];

@@ -1,8 +1,8 @@
 {
   "id": "bmw_mgu_hud_pro",
   "title": "BMW-MGU HUD Pro (CarPlay, тест)",
-  "description": "Манёвр и расстояние из доступных метаданных CarPlay на центральном экране. Есть отдельный деморежим.",
-  "version": "0.1.1",
+  "description": "Явный режим CarPlay, диагностика источника, подсказки без карты на центральном экране. Демо отдельно. Не выводит на стекло.",
+  "version": "0.1.2",
   "vendor": "BMW-MGU",
   "mguHmi": [
     "ID7"
@@ -21,19 +21,19 @@
       "buttons": [
         [
           "BTN_1",
-          "CarPlay / демо"
+          "CarPlay"
         ],
         [
           "BTN_2",
-          "Сценарий демо"
+          "Демо"
         ],
         [
           "BTN_3",
-          "Следующий"
+          "Переподключить"
         ],
         [
           "BTN_4",
-          "Скрыть"
+          "Шаг демо"
         ],
         [
           "BTN_5",
@@ -56,7 +56,9 @@
     "de.bmw.infotainment.navigation.guiding.GuidanceEventList": {
       "_optional": "read the next CarPlay maneuver and distance",
       "_instances": "Main_Instance",
-      "_methods": ["queryContent"]
+      "_methods": [
+        "queryContent"
+      ]
     }
   },
   "settings": [

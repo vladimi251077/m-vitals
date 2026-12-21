@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
 const { client } = require('../apps/bmw_mgu_hud_pro/carplay');
+const projection = require('../apps/bmw_mgu_hud_pro/hud-projection-model');
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const fieldActive = 'projectedGuidanceActive';
@@ -44,20 +45,24 @@ async function sourceTest() {
     const source = client(signals, () => time);
     source.open();
     await flush();
+    assert.equal(source.view().code, 'waiting_active');
     await source.poll();
     assert.equal(signals.calls.length, 0);
     signals.feed(fieldActive, true);
     signals.feed(fieldProvider, 'ANDROID_AUTO');
+    assert.equal(source.view().code, 'other_provider');
     await source.poll();
     assert.equal(signals.calls.length, 0);
     signals.feed(fieldProvider, 'CAR_PLAY');
     signals.answer(reply('350'));
     await source.poll();
+    assert.equal(source.view().code, 'ready');
     assert.equal(source.view().turn.dir, 'RIGHT');
     assert.equal(source.view().turn.dist, '350');
     assert.equal(signals.calls[0][1], 'queryContent');
     assert.equal(signals.calls[0][3], 900);
     time += 3001;
+    assert.equal(source.view().code, 'stale');
     assert.equal(source.view().turn, undefined);
     signals.answer(reply('60', 'LEFT', true));
     await source.poll();
@@ -78,6 +83,7 @@ async function sourceTest() {
     await source.poll();
     assert.equal(source.view().turn.dir, 'LEFT');
     signals.listeners.get(fieldProvider).available = false;
+    assert.equal(source.view().code, 'provider_unavailable');
     assert.equal(source.view().turn, undefined);
     signals.listeners.get(fieldProvider).available = true;
     assert.equal(source.view().turn, undefined);
@@ -124,7 +130,7 @@ async function screenTest(upstream, stage, out) {
     signals.feed(fieldActive, false);
     await hu.loopFn();
     assert.ok(!frame.equals(live));
-    await hu.handlers.BTN_1();
+    await hu.handlers.BTN_2();
     fs.writeFileSync(path.join(out, 'demo.png'), frame);
     await hu.handlers.BTN_1();
     await flush();
@@ -132,8 +138,24 @@ async function screenTest(upstream, stage, out) {
     console.log('PASS iDrive screen with a CarPlay fixture, route stop and independent demo');
 }
 
+function projectionTest(){
+ const d={source:'CarPlay',active:true,reliable:true,at:1,turn:{kind:'turn',dir:'RIGHT',dist:'350',unit:'m',road:'<Road>'}};
+ const frame=projection.render(d,1000);
+ assert.ok(frame.includes('350 м')&&frame.includes('&lt;Road&gt;')&&frame.includes('<path'));
+ assert.ok(!frame.includes('<rect')&&!frame.includes('<image')&&!frame.includes('data:image')&&!frame.includes('ДЕМО'));
+ assert.ok(!projection.render(d,3002).includes('<path'));
+ assert.ok(!projection.render({...d,reliable:false},1000).includes('<path'));
+ assert.ok(!projection.render({...d,active:false},1000).includes('<path'));
+ assert.ok(!projection.render({...d,source:'unknown'},1000).includes('<path'));
+ assert.ok(!projection.render({...d,turn:{...d.turn,dir:'UNKNOWN'}},1000).includes('<path'));
+ assert.ok(!projection.render({...d,traffic:['jam'],lanes:[{direction:'RIGHT',recommended:true}]},1000).includes('#ff696a'));
+ assert.ok(projection.render({...d,source:'demo',trafficConfirmed:true,traffic:['jam'],lanesConfirmed:true,lanes:[{direction:'RIGHT',recommended:true}]},1000).includes('ДЕМО'));
+ assert.ok(projection.render({...d,trafficConfirmed:true,traffic:['jam']},1000).includes('#ff696a'));
+ console.log('PASS transparent projection, freshness, explicit source, data validation and no mirrored pixels');
+}
 async function main() {
     await sourceTest();
+    projectionTest();
     if (process.argv.length > 4) await screenTest(...process.argv.slice(2));
 }
 
