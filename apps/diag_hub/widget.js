@@ -16,16 +16,17 @@
 const U = require('./ui');
 const { withAlpha } = require('./kit/canvas');
 
-const T = U.T, IVORY = '#FFFFFF', AMBER = '#FFB01F', CORAL = '#FF3340', BLUE = '#67A7FF', MBLUE = '#7FB8FF', MINT = '#7FB8FF';
+const T = U.T, IVORY = '#FFFFFF', AMBER = '#FFC12E', CORAL = '#FF3D4A', BLUE = '#7ABBFF', MBLUE = '#8AC6FF', MINT = '#8AC6FF';
 // Brighter than the app's large-screen palette: the home-screen HMI composites the picture
-// over its own glass card and fades the edges, so dark/low-contrast pixels turn muddy.
-const CARD_STOPS = [[0, '#202B3B'], [0.52, '#17212E'], [1, '#101721']];
-const CARD_EDGE = withAlpha('#7E98BC', 0.62);
-const CARD_TOP_LINE = withAlpha('#FFFFFF', 0.10);
-const LABEL = '#BECDE1';
-const MUTED = '#9FB2CA';
-const TRACK = '#303C4E';
-const RED_ZONE = withAlpha('#FF3340', 0.50);
+// over its own glass card, fades the edges and dims an unfocused tile, so dark/low-contrast
+// pixels turn muddy. Keep this palette deliberately light and high-contrast.
+const CARD_STOPS = [[0, '#2C3F58'], [0.52, '#203048'], [1, '#172435']];
+const CARD_EDGE = withAlpha('#A9C6EE', 0.72);
+const CARD_TOP_LINE = withAlpha('#FFFFFF', 0.16);
+const LABEL = '#DDE9F9';
+const MUTED = '#BDD0E8';
+const TRACK = '#3D5068';
+const RED_ZONE = withAlpha('#FF4252', 0.62);
 
 const isNum = (x) => typeof x === 'number' && isFinite(x);
 
@@ -57,9 +58,11 @@ function safeBox(w, h, safe) {
     const s = Array.isArray(safe) && safe.length === 4 ? safe
         : Array.isArray(safe) && safe.length === 2 ? [safe[0], safe[1], safe[0], safe[1]]
             : [0.09, 0.10, 0.09, 0.10];
-    const x0 = Math.round(w * (s[0] + 0.015));
-    const x1 = w - Math.round(w * (s[2] + 0.015));
-    const y0 = Math.round(h * (s[1] + 0.065));
+    // Keep further from the edges than the old 10%/16% box: the HMI fades the top most and can
+    // reach deeper on some cars (eDrive uses 15% sides, 21% top, 19% bottom for Medium).
+    const x0 = Math.round(w * (s[0] + 0.045));
+    const x1 = w - Math.round(w * (s[2] + 0.045));
+    const y0 = Math.round(h * (s[1] + 0.095));
     const y1 = h - Math.round(h * (s[3] + 0.055));
     return { x0, x1, y0, y1, w: x1 - x0, h: y1 - y0 };
 }

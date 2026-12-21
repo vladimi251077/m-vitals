@@ -6,7 +6,7 @@ an app store for BMW iDrive 7 / iDrive 8 head units. The `apps/*` catalog source
 | id | kind | what |
 |---|---|---|
 | `car_vitals` | app | M Vitals 2.28.8 |
-| `diag_hub` | app | Pulse Диагностика 1.3.1 — диагностика в стиле BMW M, только чтение, русский интерфейс, виджет главного экрана |
+| `diag_hub` | app | Pulse Диагностика 1.3.2 — диагностика в стиле BMW M, только чтение, русский интерфейс, виджет главного экрана |
 | `bmw_mgu` | app | BMW-MGU 0.1.2, instruments, temperature history and manual DME fault reading |
 | `bmw_mgu_redline` | app | BMW-MGU Redline 0.1.0, rev counter, shift cues and shift history on the central display |
 | `bmw_mgu_live_data` | app | BMW-MGU Live Data 0.1.0, configurable instruments and trip history |
@@ -95,7 +95,7 @@ The folder `dist/store/` then contains:
 catalog.json
 car_vitals@2.28.8.tgz
 car_vitals.png
-diag_hub@1.3.1.tgz
+diag_hub@1.3.2.tgz
 diag_hub.png
 idrive7-renderd@2.1.19.tgz
 mgu-inputgate@1.2.2.tgz
