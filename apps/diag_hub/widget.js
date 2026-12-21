@@ -2,50 +2,76 @@
 /**
  * widget.js - home-screen widget for Pulse Diagnostics.
  *
- * Big widget (384x256 logical, drawn at twice the pixels): a dark M-style panel with
+ * Big widget (384x256 logical, drawn at twice the pixels): a full-bleed opaque panel with
  *   - engine coolant temperature
  *   - engine oil temperature
  *   - gearbox oil temperature
  *   - fault count (from the last read-only scan)
  *   - 12 V battery charge
+ * Two palettes: "light" (default; light silver panel, dark text, M accents) and "dark"
+ * (graphite Pulse M panel). The light one is the default because the HMI's Drive Recorder
+ * template draws the picture through a dark edge/vignette mask that turns dark panels muddy.
  * Small widget: the same five values in the HMI layout's text lines (ASCII only, as the
  * HMI strips non-ASCII from those cells).
  *
  * Pure drawing: no vehicle access, no network; the caller supplies the numbers.
  */
-const U = require('./ui');
 const { withAlpha } = require('./kit/canvas');
-
-const T = U.T, IVORY = '#FFFFFF', AMBER = '#FFC12E', CORAL = '#FF3D4A', BLUE = '#7ABBFF', MBLUE = '#8AC6FF', MINT = '#8AC6FF';
-// Brighter than the app's large-screen palette: the home-screen HMI composites the picture
-// over its own glass card, fades the edges and dims an unfocused tile, so dark/low-contrast
-// pixels turn muddy. Keep this palette deliberately light and high-contrast.
-const CARD_STOPS = [[0, '#2C3F58'], [0.52, '#203048'], [1, '#172435']];
-const CARD_EDGE = withAlpha('#A9C6EE', 0.72);
-const CARD_TOP_LINE = withAlpha('#FFFFFF', 0.16);
-const LABEL = '#DDE9F9';
-const MUTED = '#BDD0E8';
-const TRACK = '#3D5068';
-const RED_ZONE = withAlpha('#FF4252', 0.62);
 
 const isNum = (x) => typeof x === 'number' && isFinite(x);
 
+const PALETTES = {
+    light: {
+        bg: [[0, '#F2F6FC'], [0.52, '#E2EBF6'], [1, '#D0DDEE']],
+        scan: withAlpha('#4F79B0', 0.045),
+        card: [[0, '#FFFFFF'], [0.55, '#F8FBFF'], [1, '#E7F0FA']],
+        edge: withAlpha('#6B84A6', 0.62),
+        topLine: withAlpha('#FFFFFF', 0.95),
+        text: '#0B1626',
+        label: '#3B4D64',
+        muted: '#566A84',
+        track: '#C3D1E1',
+        redZone: withAlpha('#E7222E', 0.38),
+        blue: '#1E6BE0',
+        amber: '#B96B00',
+        coral: '#D51E2B',
+        stripes: ['#2F8CFF', '#1F5FE0', '#E7222E'],
+    },
+    dark: {
+        bg: [[0, '#0C192C'], [0.52, '#0A1526'], [1, '#050A14']],
+        scan: withAlpha('#7FB8FF', 0.025),
+        card: [[0, '#2C3F58'], [0.52, '#203048'], [1, '#172435']],
+        edge: withAlpha('#A9C6EE', 0.72),
+        topLine: withAlpha('#FFFFFF', 0.16),
+        text: '#FFFFFF',
+        label: '#DDE9F9',
+        muted: '#BDD0E8',
+        track: '#3D5068',
+        redZone: withAlpha('#FF4252', 0.62),
+        blue: '#7ABBFF',
+        amber: '#FFC12E',
+        coral: '#FF3D4A',
+        stripes: ['#7FB8FF', '#2E6DE0', '#E7222E'],
+    },
+};
+let P = PALETTES.light;
+
 function tempColor(v, kind) {
-    if (!isNum(v)) return MUTED;
-    if (kind === 'coolant') return v > 115 ? CORAL : v > 105 ? AMBER : v < 55 ? BLUE : MINT;
-    if (kind === 'oil') return v > 135 ? CORAL : v > 120 ? AMBER : v < 60 ? BLUE : AMBER;
-    if (kind === 'gearbox') return v > 120 ? CORAL : v > 105 ? AMBER : v < 40 ? BLUE : MINT;
-    return MUTED;
+    if (!isNum(v)) return P.muted;
+    if (kind === 'coolant') return v > 115 ? P.coral : v > 105 ? P.amber : P.blue;
+    if (kind === 'oil') return v > 135 ? P.coral : v > 120 ? P.amber : v < 60 ? P.blue : P.amber;
+    if (kind === 'gearbox') return v > 120 ? P.coral : v > 105 ? P.amber : P.blue;
+    return P.muted;
 }
 function tempValueColor(v, kind) {
-    if (!isNum(v)) return MUTED;
-    if (kind === 'coolant') return v > 115 ? CORAL : v > 105 ? AMBER : v < 55 ? BLUE : IVORY;
-    if (kind === 'oil') return v > 135 ? CORAL : v > 120 ? AMBER : v < 60 ? BLUE : AMBER;
-    if (kind === 'gearbox') return v > 120 ? CORAL : v > 105 ? AMBER : v < 40 ? BLUE : IVORY;
-    return MUTED;
+    if (!isNum(v)) return P.muted;
+    if (kind === 'coolant') return v > 115 ? P.coral : v > 105 ? P.amber : v < 55 ? P.blue : P.text;
+    if (kind === 'oil') return v > 135 ? P.coral : v > 120 ? P.amber : v < 60 ? P.blue : P.amber;
+    if (kind === 'gearbox') return v > 120 ? P.coral : v > 105 ? P.amber : v < 40 ? P.blue : P.text;
+    return P.muted;
 }
-function batteryColor(v) { return !isNum(v) ? MUTED : v < 35 ? CORAL : v < 50 ? AMBER : MINT; }
-function batteryValueColor(v) { return !isNum(v) ? MUTED : v < 35 ? CORAL : v < 50 ? AMBER : IVORY; }
+function batteryColor(v) { return !isNum(v) ? P.muted : v < 35 ? P.coral : v < 50 ? P.amber : P.blue; }
+function batteryValueColor(v) { return !isNum(v) ? P.muted : v < 35 ? P.coral : v < 50 ? P.amber : P.text; }
 
 function fitSize(cv, s, size, width, font, spacing) {
     let z = size;
@@ -67,21 +93,28 @@ function safeBox(w, h, safe) {
     return { x0, x1, y0, y1, w: x1 - x0, h: y1 - y0 };
 }
 
+function stripes(cv, x, y, scale) {
+    const k = scale || 1;
+    [[P.stripes[0], 0], [P.stripes[1], 7], [P.stripes[2], 14]].forEach(([c, dx]) => {
+        cv.fill([[x + (dx + 4) * k, y], [x + (dx + 8.5) * k, y], [x + (dx + 2.5) * k, y + 12 * k], [x + (dx - 2) * k, y + 12 * k]], c);
+    });
+}
+
 function card(cv, x, y, w, h, color) {
-    cv.card(x, y, w, h, 7, CARD_STOPS);
+    cv.card(x, y, w, h, 7, P.card);
     // top glass highlight + crisp edge
-    cv.fillRect(x + 8, y + 1.2, w - 16, 1, CARD_TOP_LINE);
-    cv.strokeRoundRect(x, y, w, h, 7, 1.2, CARD_EDGE);
+    cv.fillRect(x + 8, y + 1.2, w - 16, 1, P.topLine);
+    cv.strokeRoundRect(x, y, w, h, 7, 1.2, P.edge);
     if (color) cv.roundRect(x + 11, y + 8, 22, 3, 1.5, color);
 }
 
-// bright custom bar (the app's U.hbar uses the darker large-screen track)
+// custom bar (the app's U.hbar uses the darker large-screen track)
 function bar(cv, x, y, w, h, value, min, max, color, redFrom) {
     const r = h / 2;
-    cv.roundRect(x, y, w, h, r, TRACK);
+    cv.roundRect(x, y, w, h, r, P.track);
     if (redFrom != null) {
         const r0 = Math.max(0, Math.min(1, (redFrom - min) / (max - min)));
-        cv.roundRect(x + w * r0, y, Math.max(h, w * (1 - r0)), h, r, RED_ZONE);
+        cv.roundRect(x + w * r0, y, Math.max(h, w * (1 - r0)), h, r, P.redZone);
     }
     if (isNum(value)) {
         const f = Math.max(0, Math.min(1, (value - min) / (max - min)));
@@ -100,36 +133,39 @@ function faultSub(f) {
 }
 
 function faultColor(f) {
-    if (!f || !f.hasScan) return MUTED;
-    if (f.active) return CORAL;
-    if (f.pending || f.stored) return AMBER;
-    return MBLUE;
+    if (!f || !f.hasScan) return P.muted;
+    if (f.active) return P.coral;
+    if (f.pending || f.stored) return P.amber;
+    return P.blue;
 }
 
 /**
  * Big widget picture. cv is a Canvas or ScaledCanvas; w/h are the logical size from app.json
  * (384x256). data = { coolant, oil, gearbox, batteryPct (raw units), faults, temp(v), tempU,
- * tempLetter, demo }. Values may be null when the car has not sent them.
+ * tempLetter, demo }. opts = { safe, theme: 'light' | 'dark' }. Values may be null when the car
+ * has not sent them.
  */
 function drawBig(cv, w, h, data, opts) {
+    const o = opts || {};
     const d = data || {};
-    const box = safeBox(w, h, (opts && opts.safe) || [0.09, 0.10]);
+    P = PALETTES[o.theme === 'dark' ? 'dark' : 'light'];
+    const box = safeBox(w, h, o.safe || [0.09, 0.10]);
     const { x0, x1, y0, y1, w: iw, h: ih } = box;
 
-    // Full-bleed, opaque and deliberately brighter than near-black. The HMI's Drive Recorder
-    // template otherwise draws its own native widget background / edge mask over our picture;
-    // app.json sets the layout's "background" cell to false (as GIF Home does for its
-    // "Original colours, native background off" mode), and our own opaque panel replaces it.
-    // The HMI still applies its shadow_content edge mask, which the safe margins keep clear of.
-    cv.gradientRect(0, 0, w, h, [[0, '#0C192C'], [0.52, '#0A1526'], [1, '#050A14']]);
-    for (let yy = 0; yy < h; yy += 16) cv.fillRect(0, yy, w, 1, withAlpha('#7FB8FF', 0.025));
+    // Full-bleed, opaque panel. The HMI's Drive Recorder template normally draws its picture
+    // through LT_Label_WidgetBackgroundMask / shadow_content (dark edge, strongest at the top);
+    // the layout's native background cell is off (app.json "background": false), and our own
+    // bright opaque panel replaces the dark HMI surface. The light palette leaves the brightest
+    // possible pixels under the skin mask.
+    cv.gradientRect(0, 0, w, h, P.bg);
+    for (let yy = 0; yy < h; yy += 16) cv.fillRect(0, yy, w, 1, P.scan);
 
     // header: M stripes, PULSE, subtitle, demo badge
-    U.mStripes(cv, x0 + 1, y0 + 2, 0.68);
-    const pw = cv.text('PULSE', x0 + 31, y0 + 15, 17, IVORY, { font: 'bold', spacing: 1.2 });
+    stripes(cv, x0 + 1, y0 + 2, 0.68);
+    const pw = cv.text('PULSE', x0 + 31, y0 + 15, 17, P.text, { font: 'bold', spacing: 1.2 });
     const subX = x0 + 31 + pw + 10;
-    cv.text('ДИАГНОСТИКА', subX, y0 + 15, 8.8, MUTED, { font: 'bold', spacing: 0.9 });
-    if (d.demo) cv.text('ДЕМО', x1, y0 + 15, 8.8, AMBER, { font: 'bold', spacing: 0.9, align: 'right' });
+    cv.text('ДИАГНОСТИКА', subX, y0 + 15, 8.8, P.muted, { font: 'bold', spacing: 0.9 });
+    if (d.demo) cv.text('ДЕМО', x1, y0 + 15, 8.8, P.amber, { font: 'bold', spacing: 0.9, align: 'right' });
 
     // rows
     const gap = 8, topY = y0 + 30;
@@ -146,28 +182,28 @@ function drawBig(cv, w, h, data, opts) {
     const f = d.faults || { hasScan: false };
     const fc = faultColor(f);
     card(cv, x0, topY, topW, topH, fc);
-    cv.text('ОШИБКИ', x0 + 11, topY + 24, 9.5, LABEL, { font: 'bold', spacing: 0.8 });
+    cv.text('ОШИБКИ', x0 + 11, topY + 24, 9.5, P.label, { font: 'bold', spacing: 0.8 });
     const fTxt = f.hasScan ? String(f.total) : '--';
     const fBase = topY + topH - 17;
-    const fw = cv.text(fTxt, x0 + 11, fBase, 32, f.hasScan ? (f.active ? CORAL : f.total ? IVORY : MBLUE) : MUTED, { font: 'num' });
-    cv.text('шт', x0 + 11 + fw + 4, fBase - 1, 10, MUTED, { font: 'bold' });
+    const fw = cv.text(fTxt, x0 + 11, fBase, 32, f.hasScan ? (f.active ? P.coral : f.total ? P.text : P.blue) : P.muted, { font: 'num' });
+    cv.text('шт', x0 + 11 + fw + 4, fBase - 1, 10, P.muted, { font: 'bold' });
     const sub = faultSub(f);
     if (sub) {
         const room = topW - 22 - fw - 18;
         const sz = fitSize(cv, sub, 9.5, Math.max(28, room), 'bold', 0.2);
-        cv.text(sub, x0 + topW - 11, fBase - 2, sz, !f.hasScan ? MUTED : f.active ? CORAL : (f.pending || f.stored) ? AMBER : LABEL, { font: 'bold', spacing: 0.2, align: 'right' });
+        cv.text(sub, x0 + topW - 11, fBase - 2, sz, !f.hasScan ? P.muted : f.active ? P.coral : (f.pending || f.stored) ? P.amber : P.label, { font: 'bold', spacing: 0.2, align: 'right' });
     }
 
     /* ---- battery card ---- */
     const batt = isNum(d.batteryPct) ? d.batteryPct : null;
     const bc = batteryColor(batt);
     card(cv, bx2, topY, topW, topH, bc);
-    cv.text('ЗАРЯД АКБ', bx2 + 11, topY + 24, 9.5, LABEL, { font: 'bold', spacing: 0.8 });
-    cv.text('12 В', bx2 + topW - 11, topY + 24, 8.8, MUTED, { font: 'bold', spacing: 0.5, align: 'right' });
+    cv.text('ЗАРЯД АКБ', bx2 + 11, topY + 24, 9.5, P.label, { font: 'bold', spacing: 0.8 });
+    cv.text('12 В', bx2 + topW - 11, topY + 24, 8.8, P.muted, { font: 'bold', spacing: 0.5, align: 'right' });
     const bTxt = batt == null ? '--' : String(Math.round(batt));
     const bBase = topY + topH - 17;
     const bw = cv.text(bTxt, bx2 + 11, bBase, 32, batteryValueColor(batt), { font: 'num' });
-    cv.text('%', bx2 + 11 + bw + 4, bBase - 1, 13, batt == null ? MUTED : IVORY, { font: 'bold' });
+    cv.text('%', bx2 + 11 + bw + 4, bBase - 1, 13, batt == null ? P.muted : P.text, { font: 'bold' });
     bar(cv, bx2 + 11, topY + topH - 11, topW - 22, 5, batt, 0, 100, bc, null);
 
     /* ---- temperature cards ---- */
@@ -181,11 +217,11 @@ function drawBig(cv, w, h, data, opts) {
         const tc = tempColor(r.v, r.kind), vc = tempValueColor(r.v, r.kind);
         card(cv, x, y, cw, botH, tc);
         const ls = fitSize(cv, r.label, 9.5, cw - 20, 'bold', 0.45);
-        cv.text(r.label, x + 10, y + 23, ls, LABEL, { font: 'bold', spacing: 0.45 });
-        const num = isNum(r.v) ? U.formatNumber(d.temp(r.v), 0) : '--';
+        cv.text(r.label, x + 10, y + 23, ls, P.label, { font: 'bold', spacing: 0.45 });
+        const num = isNum(r.v) ? String(Math.round(d.temp(r.v))) : '--';
         const vBase = y + botH - 17;
         const vw = cv.text(num, x + 10, vBase, 24, vc, { font: 'num' });
-        cv.text(d.tempU || '°C', x + 10 + vw + 4, vBase - 1, 10.5, MUTED, { font: 'bold' });
+        cv.text(d.tempU || '°C', x + 10 + vw + 4, vBase - 1, 10.5, P.muted, { font: 'bold' });
         bar(cv, x + 10, y + botH - 11, cw - 20, 5, r.v, r.min, r.max, tc, r.red);
     });
 }
@@ -210,4 +246,4 @@ function smallCells(d) {
     };
 }
 
-module.exports = { drawBig, smallCells, tempColor, tempValueColor, batteryColor, batteryValueColor, safeBox, faultSub, fitSize };
+module.exports = { drawBig, smallCells, tempColor, tempValueColor, batteryColor, batteryValueColor, safeBox, faultSub, fitSize, PALETTES };

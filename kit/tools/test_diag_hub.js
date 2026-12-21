@@ -235,6 +235,7 @@ function clean(t) {
         assert(big && big.w === 768 && big.h === 512, 'big widget is 768x512 pixels');
         assert(big.d.some((x) => x > 0), 'big widget draws a picture');
         assert.strictEqual(big.d[3], 255, 'big widget has its own opaque full-bleed panel; native HMI background is off');
+        assert(big.d[0] > 180 && big.d[1] > 190 && big.d[2] > 200, 'default widget palette is light and bright: ' + [big.d[0], big.d[1], big.d[2]].join(','));
         assert.strictEqual(cell(2, 'Title'), '', 'big widget hides the HMI title');
         assert.strictEqual(cell(2, 'background'), false, 'placed widget explicitly turns the native background off');
         assert.strictEqual(cell(1, 'background'), false, 'small widget explicitly turns the native background off');

@@ -978,7 +978,7 @@ mgu.run({
             const sw = ctx.spec.startWidget || {}, size = sw.size || [384, 256];
             const w = size[0], h = size[1], scale = sw.scale || 1, key = w + 'x' + h + '@' + scale;
             const cv = (wcan[key] || (wcan[key] = new ScaledCanvas(w, h, scale))).clear([0, 0, 0, 0]);
-            Widget.drawBig(cv, w, h, data, { safe: sw.safe });
+            Widget.drawBig(cv, w, h, data, { safe: sw.safe, theme: settings.get('widgetTheme') });
             return cv.canvas;
         }
         if (ctx.widget) {
