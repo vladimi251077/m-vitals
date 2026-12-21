@@ -233,6 +233,7 @@ function clean(t) {
         const big = await b.widget.draw({ spawnId: 2, big: true, visible: true });
         assert(big && big.w === 768 && big.h === 512, 'big widget is 768x512 pixels');
         assert(big.d.some((x) => x > 0), 'big widget draws a picture');
+        assert.strictEqual(big.d[3], 0, 'big widget background is transparent: the HMI draws its own card and edge fade');
         assert.strictEqual(cell(2, 'Title'), '', 'big widget hides the HMI title');
         assert.strictEqual(b.widget.fps, 4, 'widget redraw rate');
 

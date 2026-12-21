@@ -16,26 +16,35 @@
 const U = require('./ui');
 const { withAlpha } = require('./kit/canvas');
 
-const T = U.T, IVORY = U.IVORY, AMBER = U.AMBER, CORAL = U.CORAL, BLUE = U.BLUE, MBLUE = U.MBLUE, MINT = U.MINT;
+const T = U.T, IVORY = '#FFFFFF', AMBER = '#FFB01F', CORAL = '#FF3340', BLUE = '#67A7FF', MBLUE = '#7FB8FF', MINT = '#7FB8FF';
+// Brighter than the app's large-screen palette: the home-screen HMI composites the picture
+// over its own glass card and fades the edges, so dark/low-contrast pixels turn muddy.
+const CARD_STOPS = [[0, '#202B3B'], [0.52, '#17212E'], [1, '#101721']];
+const CARD_EDGE = withAlpha('#7E98BC', 0.62);
+const CARD_TOP_LINE = withAlpha('#FFFFFF', 0.10);
+const LABEL = '#BECDE1';
+const MUTED = '#9FB2CA';
+const TRACK = '#303C4E';
+const RED_ZONE = withAlpha('#FF3340', 0.50);
 
 const isNum = (x) => typeof x === 'number' && isFinite(x);
 
 function tempColor(v, kind) {
-    if (!isNum(v)) return T.dim;
+    if (!isNum(v)) return MUTED;
     if (kind === 'coolant') return v > 115 ? CORAL : v > 105 ? AMBER : v < 55 ? BLUE : MINT;
     if (kind === 'oil') return v > 135 ? CORAL : v > 120 ? AMBER : v < 60 ? BLUE : AMBER;
     if (kind === 'gearbox') return v > 120 ? CORAL : v > 105 ? AMBER : v < 40 ? BLUE : MINT;
-    return T.dim;
+    return MUTED;
 }
 function tempValueColor(v, kind) {
-    if (!isNum(v)) return T.dim;
+    if (!isNum(v)) return MUTED;
     if (kind === 'coolant') return v > 115 ? CORAL : v > 105 ? AMBER : v < 55 ? BLUE : IVORY;
     if (kind === 'oil') return v > 135 ? CORAL : v > 120 ? AMBER : v < 60 ? BLUE : AMBER;
     if (kind === 'gearbox') return v > 120 ? CORAL : v > 105 ? AMBER : v < 40 ? BLUE : IVORY;
-    return T.dim;
+    return MUTED;
 }
-function batteryColor(v) { return !isNum(v) ? T.dim : v < 35 ? CORAL : v < 50 ? AMBER : MINT; }
-function batteryValueColor(v) { return !isNum(v) ? T.dim : v < 35 ? CORAL : v < 50 ? AMBER : IVORY; }
+function batteryColor(v) { return !isNum(v) ? MUTED : v < 35 ? CORAL : v < 50 ? AMBER : MINT; }
+function batteryValueColor(v) { return !isNum(v) ? MUTED : v < 35 ? CORAL : v < 50 ? AMBER : IVORY; }
 
 function fitSize(cv, s, size, width, font, spacing) {
     let z = size;
@@ -56,9 +65,25 @@ function safeBox(w, h, safe) {
 }
 
 function card(cv, x, y, w, h, color) {
-    cv.card(x, y, w, h, 7, [[0, T.panelTop], [1, T.panelBottom]]);
-    cv.strokeRoundRect(x, y, w, h, 7, 1, withAlpha(T.panelEdge, 0.95));
-    if (color) cv.roundRect(x + 11, y + 8, 19, 2.5, 1.25, color);
+    cv.card(x, y, w, h, 7, CARD_STOPS);
+    // top glass highlight + crisp edge
+    cv.fillRect(x + 8, y + 1.2, w - 16, 1, CARD_TOP_LINE);
+    cv.strokeRoundRect(x, y, w, h, 7, 1.2, CARD_EDGE);
+    if (color) cv.roundRect(x + 11, y + 8, 22, 3, 1.5, color);
+}
+
+// bright custom bar (the app's U.hbar uses the darker large-screen track)
+function bar(cv, x, y, w, h, value, min, max, color, redFrom) {
+    const r = h / 2;
+    cv.roundRect(x, y, w, h, r, TRACK);
+    if (redFrom != null) {
+        const r0 = Math.max(0, Math.min(1, (redFrom - min) / (max - min)));
+        cv.roundRect(x + w * r0, y, Math.max(h, w * (1 - r0)), h, r, RED_ZONE);
+    }
+    if (isNum(value)) {
+        const f = Math.max(0, Math.min(1, (value - min) / (max - min)));
+        if (f > 0.004) cv.roundRect(x, y, Math.max(h, w * f), h, r, color);
+    }
 }
 
 function faultSub(f) {
@@ -72,7 +97,7 @@ function faultSub(f) {
 }
 
 function faultColor(f) {
-    if (!f || !f.hasScan) return T.dim;
+    if (!f || !f.hasScan) return MUTED;
     if (f.active) return CORAL;
     if (f.pending || f.stored) return AMBER;
     return MBLUE;
@@ -88,18 +113,20 @@ function drawBig(cv, w, h, data, opts) {
     const box = safeBox(w, h, (opts && opts.safe) || [0.09, 0.10]);
     const { x0, x1, y0, y1, w: iw, h: ih } = box;
 
-    // backdrop: deep graphite-black with a faint blue breath from the bottom
-    cv.gradientRect(0, 0, w, h, [[0, '#05080F'], [0.52, '#080D17'], [1, '#02050A']]);
-    cv.gradientRect(0, Math.round(h * 0.62), w, h - Math.round(h * 0.62), [[0, withAlpha('#12305A', 0)], [1, withAlpha('#12305A', 0.18)]]);
-    // subtle scan-line texture, kept very quiet
-    for (let yy = 0; yy < h; yy += 16) cv.fillRect(0, yy, w, 1, withAlpha('#7FB8FF', 0.018));
+    // The real widget layer stays TRANSPARENT: the HMI draws its own glass card and fades the
+    // picture towards every edge. An opaque dark background here turned the whole widget into a
+    // dim "tinted" rectangle on the car. Only preview/documentation renders ask for a backdrop.
+    if (opts && opts.backdrop) {
+        cv.gradientRect(0, 0, w, h, [[0, '#0B1628'], [0.52, '#0A1424'], [1, '#050A14']]);
+        for (let yy = 0; yy < h; yy += 16) cv.fillRect(0, yy, w, 1, withAlpha('#7FB8FF', 0.02));
+    }
 
     // header: M stripes, PULSE, subtitle, demo badge
-    U.mStripes(cv, x0 + 1, y0 + 2, 0.62);
-    const pw = cv.text('PULSE', x0 + 30, y0 + 15, 17, IVORY, { font: 'bold', spacing: 1.2 });
-    const subX = x0 + 30 + pw + 10;
-    cv.text('ДИАГНОСТИКА', subX, y0 + 15, 8.5, T.dim, { font: 'bold', spacing: 0.9 });
-    if (d.demo) cv.text('ДЕМО', x1, y0 + 15, 8.5, AMBER, { font: 'bold', spacing: 0.9, align: 'right' });
+    U.mStripes(cv, x0 + 1, y0 + 2, 0.68);
+    const pw = cv.text('PULSE', x0 + 31, y0 + 15, 17, IVORY, { font: 'bold', spacing: 1.2 });
+    const subX = x0 + 31 + pw + 10;
+    cv.text('ДИАГНОСТИКА', subX, y0 + 15, 8.8, MUTED, { font: 'bold', spacing: 0.9 });
+    if (d.demo) cv.text('ДЕМО', x1, y0 + 15, 8.8, AMBER, { font: 'bold', spacing: 0.9, align: 'right' });
 
     // rows
     const gap = 8, topY = y0 + 30;
@@ -116,29 +143,29 @@ function drawBig(cv, w, h, data, opts) {
     const f = d.faults || { hasScan: false };
     const fc = faultColor(f);
     card(cv, x0, topY, topW, topH, fc);
-    cv.text('ОШИБКИ', x0 + 11, topY + 24, 9.5, T.dim, { font: 'bold', spacing: 0.8 });
+    cv.text('ОШИБКИ', x0 + 11, topY + 24, 9.5, LABEL, { font: 'bold', spacing: 0.8 });
     const fTxt = f.hasScan ? String(f.total) : '--';
     const fBase = topY + topH - 17;
-    const fw = cv.text(fTxt, x0 + 11, fBase, 32, f.hasScan ? (f.active ? CORAL : f.total ? IVORY : MBLUE) : T.dim, { font: 'num' });
-    cv.text('шт', x0 + 11 + fw + 4, fBase - 1, 10, T.dim, { font: 'bold' });
+    const fw = cv.text(fTxt, x0 + 11, fBase, 32, f.hasScan ? (f.active ? CORAL : f.total ? IVORY : MBLUE) : MUTED, { font: 'num' });
+    cv.text('шт', x0 + 11 + fw + 4, fBase - 1, 10, MUTED, { font: 'bold' });
     const sub = faultSub(f);
     if (sub) {
         const room = topW - 22 - fw - 18;
         const sz = fitSize(cv, sub, 9.5, Math.max(28, room), 'bold', 0.2);
-        cv.text(sub, x0 + topW - 11, fBase - 2, sz, !f.hasScan ? T.dim : f.active ? CORAL : (f.pending || f.stored) ? AMBER : T.dim, { font: 'bold', spacing: 0.2, align: 'right' });
+        cv.text(sub, x0 + topW - 11, fBase - 2, sz, !f.hasScan ? MUTED : f.active ? CORAL : (f.pending || f.stored) ? AMBER : LABEL, { font: 'bold', spacing: 0.2, align: 'right' });
     }
 
     /* ---- battery card ---- */
     const batt = isNum(d.batteryPct) ? d.batteryPct : null;
     const bc = batteryColor(batt);
     card(cv, bx2, topY, topW, topH, bc);
-    cv.text('ЗАРЯД АКБ', bx2 + 11, topY + 24, 9.5, T.dim, { font: 'bold', spacing: 0.8 });
-    cv.text('12 В', bx2 + topW - 11, topY + 24, 8.5, T.dim, { font: 'bold', spacing: 0.5, align: 'right' });
+    cv.text('ЗАРЯД АКБ', bx2 + 11, topY + 24, 9.5, LABEL, { font: 'bold', spacing: 0.8 });
+    cv.text('12 В', bx2 + topW - 11, topY + 24, 8.8, MUTED, { font: 'bold', spacing: 0.5, align: 'right' });
     const bTxt = batt == null ? '--' : String(Math.round(batt));
     const bBase = topY + topH - 17;
     const bw = cv.text(bTxt, bx2 + 11, bBase, 32, batteryValueColor(batt), { font: 'num' });
-    cv.text('%', bx2 + 11 + bw + 4, bBase - 1, 13, batt == null ? T.dim : T.text, { font: 'bold' });
-    U.hbar(cv, bx2 + 11, topY + topH - 10, topW - 22, 4, batt, 0, 100, bc, { tick: false });
+    cv.text('%', bx2 + 11 + bw + 4, bBase - 1, 13, batt == null ? MUTED : IVORY, { font: 'bold' });
+    bar(cv, bx2 + 11, topY + topH - 11, topW - 22, 5, batt, 0, 100, bc, null);
 
     /* ---- temperature cards ---- */
     const temps = [
@@ -151,12 +178,12 @@ function drawBig(cv, w, h, data, opts) {
         const tc = tempColor(r.v, r.kind), vc = tempValueColor(r.v, r.kind);
         card(cv, x, y, cw, botH, tc);
         const ls = fitSize(cv, r.label, 9.5, cw - 20, 'bold', 0.45);
-        cv.text(r.label, x + 10, y + 23, ls, T.dim, { font: 'bold', spacing: 0.45 });
+        cv.text(r.label, x + 10, y + 23, ls, LABEL, { font: 'bold', spacing: 0.45 });
         const num = isNum(r.v) ? U.formatNumber(d.temp(r.v), 0) : '--';
         const vBase = y + botH - 17;
         const vw = cv.text(num, x + 10, vBase, 24, vc, { font: 'num' });
-        cv.text(d.tempU || '°C', x + 10 + vw + 4, vBase - 1, 10.5, T.dim, { font: 'bold' });
-        U.hbar(cv, x + 10, y + botH - 10, cw - 20, 4, r.v, r.min, r.max, tc, { redFrom: r.red, tick: false });
+        cv.text(d.tempU || '°C', x + 10 + vw + 4, vBase - 1, 10.5, MUTED, { font: 'bold' });
+        bar(cv, x + 10, y + botH - 11, cw - 20, 5, r.v, r.min, r.max, tc, r.red);
     });
 }
 
