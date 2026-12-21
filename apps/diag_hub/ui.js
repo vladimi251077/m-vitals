@@ -134,7 +134,7 @@ function multiChart(cv, x, y, w, h, series, opts) {
         const r = sparkline(cv, hist, x, y, w, h, s.color, { now, windowMs, min: s.min, max: s.max, fill: s.fill !== false, fillA: s.fillA == null ? 0.07 : s.fillA, width: s.width || 2 });
         if (r) any = true;
     });
-    if (!any && o.empty) cv.text(o.empty, x + w / 2, y + h / 2 + 6, 13, withAlpha(T.dim, 0.75), { align: 'center' });
+    if (!any && o.empty) cv.text(o.empty, x + w / 2, y + h / 2 + 6, 15, withAlpha(T.dim, 0.8), { align: 'center' });
     return any;
 }
 
@@ -193,10 +193,10 @@ function frictionCircle(cv, cx, cy, r, gLong, gLat, trail, opts) {
     }
     cv.line(cx - r + 3, cy, cx + r - 3, cy, 1, withAlpha(T.tick, 0.35));
     cv.line(cx, cy - r + 3, cx, cy + r - 3, 1, withAlpha(T.tick, 0.35));
-    label(cv, 'Перед', cx, cy - r - 12, T.dim, 10, 'center', 1.0);
-    label(cv, 'Зад', cx, cy + r + 22, T.dim, 10, 'center', 1.0);
-    label(cv, 'Слева', cx - r - 14, cy + 5, T.dim, 10, 'right', 1.0);
-    label(cv, 'Справа', cx + r + 16, cy + 5, T.dim, 10, 'left', 1.0);
+    label(cv, 'Перед', cx, cy - r - 14, T.dim, 12, 'center', 1.0);
+    label(cv, 'Зад', cx, cy + r + 24, T.dim, 12, 'center', 1.0);
+    label(cv, 'Слева', cx - r - 16, cy + 5, T.dim, 12, 'right', 1.0);
+    label(cv, 'Справа', cx + r + 18, cy + 5, T.dim, 12, 'left', 1.0);
     const toXY = (gl, gt) => [cx + Math.max(-1.06, Math.min(1.06, gt / max)) * r, cy - Math.max(-1.06, Math.min(1.06, gl / max)) * r];
     const pts = (trail || []).filter((p) => p && isNum(p[0]) && isNum(p[1])).map((p) => toXY(p[1], p[0]));
     if (pts.length > 1) cv.polyline(pts, 1.8, withAlpha(MBLUE, 0.75));

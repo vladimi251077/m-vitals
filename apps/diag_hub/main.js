@@ -315,7 +315,7 @@ mgu.run({
         }
         function batteryColor(v) { return !U.isNum(v) ? T.dim : v < 35 ? CORAL : v < 50 ? AMBER : MINT; }
         function faultPerPage() { return perPageFor(lastH); }
-        function perPageFor(h) { return Math.max(4, Math.floor((h - 86 - 48) / 44)); }
+        function perPageFor(h) { return Math.max(4, Math.floor((h - 96 - 58) / 50)); }
         function fitLine(cv, s, size, width, font) {
             const o = font ? { font } : {};
             let str = String(s == null ? '' : s);
@@ -335,15 +335,15 @@ mgu.run({
             return lines;
         }
         function metricTile(cv, x, y, w, h, m) {
-            const p = U.card(cv, x, y, w, h, { accent: m.color, r: 9 });
-            U.label(cv, m.label, p.x, y + 32, T.dim, 12, 'left', 1.05);
+            const p = U.card(cv, x, y, w, h, { accent: m.color, r: 8 });
+            U.label(cv, m.label, p.x, y + 36, T.dim, 14, 'left', 0.9);
             const vc = (!m.color || m.color === MBLUE || m.color === MINT) ? IVORY : m.color;
             let vw;
-            if (m.text != null) vw = cv.text(m.text, p.x, y + 80, 32, vc, { font: 'bold' });
-            else vw = cv.text(U.formatNumber(m.value, m.decimals || 0), p.x, y + 82, 46, m.value == null ? T.dim : vc, { font: 'num' });
-            if (m.unit) cv.text(m.unit, p.x + vw + 6, y + 82, 16, T.dim, { font: 'bold', spacing: 0.2 });
-            if (m.hist) U.sparkline(cv, m.hist, p.x, y + 92, p.w, 12, m.color || LIME, { windowMs: m.windowMs || 120000, fillA: 0.1, width: 2 });
-            else if (m.sub) cv.text(fitLine(cv, m.sub, 12, p.w), p.x, y + 100, 12, m.subColor || T.dim);
+            if (m.text != null) vw = cv.text(m.text, p.x, y + 94, 54, vc, { font: 'num' });
+            else vw = cv.text(U.formatNumber(m.value, m.decimals || 0), p.x, y + 94, 54, m.value == null ? T.dim : vc, { font: 'num' });
+            if (m.unit) cv.text(m.unit, p.x + vw + 7, y + 94, 18, T.dim, { font: 'bold', spacing: 0.2 });
+            if (m.hist) U.sparkline(cv, m.hist, p.x, y + 101, p.w, 13, m.color || MBLUE, { windowMs: m.windowMs || 120000, fillA: 0.1, width: 2 });
+            else if (m.sub) cv.text(fitLine(cv, m.sub, 13, p.w), p.x, y + 112, 13, m.subColor || T.dim);
         }
 
         /* ================= ОБЗОР ================= */
@@ -355,57 +355,56 @@ mgu.run({
             });
 
             /* левая карточка */
-            const lw = 296, lh = h, ly = Y0, lx = X0;
+            const lw = 330, lh = h, ly = Y0, lx = X0;
             const p = U.card(cv, lx, ly, lw, lh, { accent: 'M', r: 8 });
-            U.mStripes(cv, p.x, ly + 30, 1.25);
-            cv.text('PULSE', p.x + 42, ly + 59, 31, IVORY, { font: 'bold', spacing: 1.6 });
-            U.label(cv, 'Диагностика', p.x, ly + 83, T.dim, 10, 'left', 1.6);
-            cv.line(p.x, ly + 102, p.right, ly + 102, 1, withAlpha(T.panelEdge, 0.9));
-            const cx = lx + lw / 2, cy = ly + 198, r = 60;
-            U.ring(cv, cx, cy, r, 7, health.score == null ? 0 : health.score / 100, U.toneColor(health.tone), { a0: -135, span: 270, ticks: 18 });
-            U.label(cv, 'Состояние', cx, cy - 22, T.dim, 9, 'center', 0.9);
-            cv.text(health.score == null ? '--' : String(health.score), cx, cy + 19, 42, health.score == null ? T.dim : IVORY, { font: 'num', align: 'center' });
-            U.label(cv, health.band, cx, cy + 98, U.toneColor(health.tone), 13, 'center', 1.4);
+            U.mStripes(cv, p.x, ly + 32, 1.35);
+            cv.text('PULSE', p.x + 46, ly + 62, 34, IVORY, { font: 'bold', spacing: 1.6 });
+            U.label(cv, 'Диагностика', p.x, ly + 88, T.dim, 11, 'left', 1.5);
+            cv.line(p.x, ly + 100, p.right, ly + 100, 1, withAlpha(T.panelEdge, 0.9));
+            const cx = lx + lw / 2, cy = ly + 192, r = 64;
+            U.ring(cv, cx, cy, r, 8, health.score == null ? 0 : health.score / 100, U.toneColor(health.tone), { a0: -135, span: 270, ticks: 18 });
+            U.label(cv, 'Состояние', cx, cy - 26, T.dim, 10, 'center', 0.9);
+            cv.text(health.score == null ? '--' : String(health.score), cx, cy + 20, 48, health.score == null ? T.dim : IVORY, { font: 'num', align: 'center' });
+            U.label(cv, health.band, cx, cy + 94, U.toneColor(health.tone), 16, 'center', 1.3);
             const reason = health.reasons[0] || (scanner.scan ? 'Проблем не найдено' : 'Запустите скан ошибок');
-            cv.text(fitLine(cv, reason, 13, p.w), cx, cy + 121, 13, T.dim, { align: 'center' });
-            U.pill(cv, cx - 74, ly + 334, 148, 24, 'Только чтение', MBLUE, { size: 10 });
-            cv.text('Скан: ' + (scanner.scan ? M.agoText(scanner.scan.at) : 'не выполнялся'), cx, ly + 384, 13, T.dim, { align: 'center' });
-            U.button(cv, p.x, ly + lh - 60, p.w, 46, scanner.busy ? (scanner.phase === 'connecting' ? 'Подключение...' : 'Сканирование...') : 'Сканировать ошибки', startScan, { key: 'ov-scan', primary: true, color: MBLUE, disabled: scanner.busy });
+            cv.text(fitLine(cv, reason, 14, p.w), cx, cy + 118, 14, T.dim, { align: 'center' });
+            U.pill(cv, cx - 80, ly + 328, 160, 26, 'Только чтение', MBLUE, { size: 12 });
+            cv.text('Скан: ' + (scanner.scan ? M.agoText(scanner.scan.at) : 'не выполнялся'), cx, ly + 378, 14, T.dim, { align: 'center' });
+            U.button(cv, p.x, ly + lh - 62, p.w, 44, scanner.busy ? (scanner.phase === 'connecting' ? 'Подключение...' : 'Сканирование...') : 'Сканировать ошибки', startScan, { key: 'ov-scan', primary: true, color: MBLUE, disabled: scanner.busy, size: 15 });
 
             /* правая область */
             const rx = X0 + lw + GAP, rw = W - X0 - rx;
-            const gap = 12, tw = Math.floor((rw - 4 * gap) / 5);
+            const gap = 12, tw = Math.floor((rw - 3 * gap) / 4);
             const faultText = scanner.scan ? String(view.counts.total) : '--';
             const tl = [
                 { label: 'ОЖ двигателя', value: val('coolant', 15000) == null ? null : U1.temp(val('coolant', 15000)), unit: U1.tempU, hist: convHist(hist('coolant'), U1.temp), color: tempColor(live('coolant'), 'coolant') },
                 { label: 'АКБ 12 В', value: val('batteryPct', 15000), unit: '%', hist: hist('batteryPct'), color: batteryColor(live('batteryPct')) },
                 { label: 'Запас хода', value: val('range', 20000) == null ? null : U1.dist(val('range', 20000)), unit: U1.distU, color: IVORY },
-                { label: 'Скорость', value: val('speed', 5000) == null ? null : U1.speed(val('speed', 5000)), unit: U1.speedU, hist: convHist(hist('speed'), U1.speed), color: IVORY },
-                { label: 'Память ошибок', text: faultText, unit: scanner.scan ? plural(view.counts.total, 'ошибка', 'ошибки', 'ошибок') : '', color: view.counts.active ? CORAL : view.counts.pending || view.counts.stored ? AMBER : scanner.scan ? MINT : T.dim, sub: scanner.scan ? ('активных ' + view.counts.active + ' · в памяти ' + view.counts.stored) : 'ещё не сканировалось', subColor: view.counts.active ? CORAL : T.dim },
+                { label: 'Память ошибок', text: faultText, unit: scanner.scan ? plural(view.counts.total, 'ошибка', 'ошибки', 'ошибок') : '', color: view.counts.active ? CORAL : view.counts.pending || view.counts.stored ? AMBER : scanner.scan ? MBLUE : T.dim, sub: scanner.scan ? ('активных ' + view.counts.active + ' · в памяти ' + view.counts.stored) : 'ещё не сканировалось', subColor: view.counts.active ? CORAL : T.dim },
             ];
-            tl.forEach((m, i) => metricTile(cv, rx + i * (tw + gap), Y0, tw, 110, m));
+            tl.forEach((m, i) => metricTile(cv, rx + i * (tw + gap), Y0, tw, 122, m));
 
-            const midY = Y0 + 110 + GAP, midH = 214;
-            const chartW = Math.floor(rw * 0.65), attX = rx + chartW + GAP, attW = rw - chartW - GAP;
+            const midY = Y0 + 122 + gap, midH = 206;
+            const chartW = 760, attX = rx + chartW + GAP, attW = rw - chartW - GAP;
             const pc = U.card(cv, rx, midY, chartW, midH, { accent: 'M', r: 8 });
-            U.cardTitle(cv, pc.x, midY + 30, 'Пульс авто', { accent: 'M' });
+            U.cardTitle(cv, pc.x, midY + 34, 'Пульс авто', { accent: 'M', size: 15 });
             const spTxt = 'СКОРОСТЬ', rpmTxt = 'ОБОРОТЫ';
-            const spW = cv.textWidth(spTxt, 12, { font: 'bold', spacing: 0.6 });
-            const rpmR = pc.right - spW - 26, rpmW = cv.textWidth(rpmTxt, 12, { font: 'bold', spacing: 0.6 });
-            cv.line(pc.right - spW - 22, midY + 26, pc.right, midY + 26, 2, MRED);
-            cv.text(spTxt, pc.right, midY + 48, 12, T.dim, { font: 'bold', align: 'right', spacing: 0.6 });
-            cv.line(rpmR - rpmW - 22, midY + 26, rpmR, midY + 26, 2, MBLUE);
-            cv.text(rpmTxt, rpmR, midY + 48, 12, T.dim, { font: 'bold', align: 'right', spacing: 0.6 });
-            U.multiChart(cv, pc.x, midY + 62, pc.w, midH - 62 - 34, [
-                { hist: hist('rpm'), color: MBLUE, min: 0, max: 8000, fillA: 0.07, width: 2.2 },
-                { hist: convHist(hist('speed'), U1.speed), color: MRED, min: 0, max: 220, fill: false, width: 1.8 },
+            const spW = cv.textWidth(spTxt, 13, { font: 'bold', spacing: 0.6 });
+            const rpmR = pc.right - spW - 28, rpmW = cv.textWidth(rpmTxt, 13, { font: 'bold', spacing: 0.6 });
+            cv.line(pc.right - spW - 24, midY + 22, pc.right, midY + 22, 2, MRED);
+            cv.text(spTxt, pc.right, midY + 44, 13, T.dim, { font: 'bold', align: 'right', spacing: 0.6 });
+            cv.line(rpmR - rpmW - 24, midY + 22, rpmR, midY + 22, 2, MBLUE);
+            cv.text(rpmTxt, rpmR, midY + 44, 13, T.dim, { font: 'bold', align: 'right', spacing: 0.6 });
+            U.multiChart(cv, pc.x, midY + 62, pc.w, midH - 62 - 40, [
+                { hist: hist('rpm'), color: MBLUE, min: 0, max: 8000, fillA: 0.07, width: 2.4 },
+                { hist: convHist(hist('speed'), U1.speed), color: MRED, min: 0, max: 220, fill: false, width: 2 },
             ], { windowMs: 120000, rows: 3, cols: 8, empty: 'Ожидание данных...' });
-            cv.text('ОБОРОТЫ ' + U.formatNumber(val('rpm', 4000), 0), pc.x, midY + midH - 18, 12, T.dim);
-            cv.text('СКОРОСТЬ ' + U.formatNumber(val('speed', 4000) == null ? null : U1.speed(val('speed', 4000)), 0) + ' ' + U1.speedU, pc.x + 128, midY + midH - 18, 12, T.dim);
-            cv.text('последние 2 минуты', pc.right, midY + midH - 18, 12, T.dim, { align: 'right' });
+            cv.text('ОБОРОТЫ ' + U.formatNumber(val('rpm', 4000), 0), pc.x, midY + midH - 16, 14, T.dim);
+            cv.text('СКОРОСТЬ ' + U.formatNumber(val('speed', 4000) == null ? null : U1.speed(val('speed', 4000)), 0) + ' ' + U1.speedU, pc.x + 150, midY + midH - 16, 14, T.dim);
+            cv.text('последние 2 минуты', pc.right, midY + midH - 16, 13, T.dim, { align: 'right' });
 
             const ac = U.card(cv, attX, midY, attW, midH, { accent: AMBER, r: 8 });
-            U.cardTitle(cv, ac.x, midY + 30, 'Внимание', { accent: AMBER });
+            U.cardTitle(cv, ac.x, midY + 34, 'Внимание', { accent: AMBER, size: 15 });
             const alerts = [];
             if (scanner.busy) alerts.push({ t: scanner.message || 'Сканирование памяти ошибок...', c: AMBER });
             else if (view.counts.active) alerts.push({ t: view.counts.active + ' ' + plural(view.counts.active, 'активная ошибка', 'активные ошибки', 'активных ошибок'), c: CORAL });
@@ -419,40 +418,40 @@ mgu.run({
             if (U.isNum(batt) && batt < 40 && alerts.length < 6) alerts.push({ t: 'Заряд АКБ 12 В: ' + Math.round(batt) + ' %', c: AMBER });
             const cool = val('coolant', 15000);
             if (U.isNum(cool) && cool > 115 && alerts.length < 6) alerts.push({ t: 'ОЖ перегрета: ' + Math.round(U1.temp(cool)) + ' ' + U1.tempU, c: CORAL });
-            if (!scanner.scan && !scanner.busy) alerts.push({ t: 'Память ошибок ещё не прочитана', c: BLUE });
+            if (!scanner.scan && !scanner.busy) alerts.push({ t: 'Память ошибок ещё не прочитана', c: MBLUE });
             if (!alerts.length) {
-                U.ring(cv, ac.x + 16, midY + 86, 15, 4, 1, MBLUE, { a0: 0, span: 360 });
-                cv.polyline([[ac.x + 9, midY + 86], [ac.x + 14, midY + 91], [ac.x + 24, midY + 79]], 2.6, MBLUE);
-                cv.text(scanner.scan ? 'Всё чисто' : 'Ожидание данных', ac.x + 44, midY + 93, 22, IVORY, { font: 'bold' });
-                cv.text(scanner.scan ? 'Последний скан не выявил проблем.' : 'Запустите скан или дождитесь сигналов авто.', ac.x, midY + 130, 13, T.dim);
+                U.ring(cv, ac.x + 18, midY + 92, 17, 4, 1, MBLUE, { a0: 0, span: 360 });
+                cv.polyline([[ac.x + 10, midY + 92], [ac.x + 16, midY + 98], [ac.x + 27, midY + 84]], 2.8, MBLUE);
+                cv.text(scanner.scan ? 'Всё чисто' : 'Ожидание данных', ac.x + 48, midY + 100, 24, IVORY, { font: 'bold' });
+                cv.text(scanner.scan ? 'Последний скан не выявил проблем.' : 'Запустите скан или дождитесь сигналов авто.', ac.x, midY + 138, 15, T.dim);
             } else {
-                alerts.slice(0, 4).forEach((a, i) => {
-                    const yy = midY + 68 + i * 36;
-                    cv.roundRect(ac.x, yy - 12, 3, 13, 1.5, a.c);
-                    cv.text(fitLine(cv, a.t, 15, ac.w - 16), ac.x + 12, yy, 15, IVORY);
-                    if (i < 3) cv.line(ac.x + 12, yy + 10, ac.right, yy + 10, 1, withAlpha(T.panelEdge, 0.55));
+                alerts.slice(0, 3).forEach((a, i) => {
+                    const yy = midY + 80 + i * 40;
+                    cv.roundRect(ac.x, yy - 14, 4, 16, 2, a.c);
+                    cv.text(fitLine(cv, a.t, 17, ac.w - 16), ac.x + 14, yy, 17, IVORY);
+                    if (i < 2) cv.line(ac.x + 14, yy + 12, ac.right, yy + 12, 1, withAlpha(T.panelEdge, 0.55));
                 });
-                if (alerts.length > 4) cv.text('+' + (alerts.length - 4) + ' ещё', ac.right, midY + midH - 16, 12, T.dim, { align: 'right' });
+                if (alerts.length > 3) cv.text('+' + (alerts.length - 3) + ' ещё', ac.right, midY + midH - 16, 14, T.dim, { align: 'right' });
             }
 
             /* нижняя полоса систем */
-            const by = midY + midH + GAP, bh = Math.max(70, bottom - by), cw = Math.floor((rw - 3 * gap) / 4);
+            const by = midY + midH + gap, bh = Math.max(80, bottom - by - 8), cw = Math.floor((rw - 3 * gap) / 4);
             const engRaw = val('engineState', 15000);
             const eng = engineText(engRaw);
-            const engC = engRaw === 'running' ? MINT : engRaw === 'starting' ? AMBER : T.dim;
+            const engC = engRaw === 'running' ? MBLUE : engRaw === 'starting' ? AMBER : T.dim;
             const due = cbs.find((s) => s.colour === 1) || cbs.find((s) => s.colour === 2) || null;
             const oilLvl = val('oilLevel', 30000);
             const chips = [
                 { label: 'Двигатель', value: eng, color: engC, sub: oilLvl ? 'Масло: ' + oilLvl : 'Уровень масла: —' },
                 { label: 'Передача', value: val('gear', 15000) || '—', color: IVORY, sub: 'Селектор' },
-                { label: 'Check Control', value: String(cc.length), color: cc.length ? AMBER : MINT, sub: cc.length ? cc[0].name : 'Нет сообщений' },
-                { label: 'Ближайшее ТО', value: due ? due.name : (cbs.length ? 'ОК' : '—'), color: due ? (due.colour === 1 ? CORAL : AMBER) : MINT, sub: due ? [due.way, due.date].filter(Boolean).join(' · ') : (cbs.length ? 'Срочных работ нет' : 'Нет данных') },
+                { label: 'Check Control', value: String(cc.length), color: cc.length ? AMBER : MBLUE, sub: cc.length ? cc[0].name : 'Нет сообщений' },
+                { label: 'Ближайшее ТО', value: due ? due.name : (cbs.length ? 'ОК' : '—'), color: due ? (due.colour === 1 ? CORAL : AMBER) : MBLUE, sub: due ? [due.way, due.date].filter(Boolean).join(' · ') : (cbs.length ? 'Срочных работ нет' : 'Нет данных') },
             ];
             chips.forEach((c, i) => {
-                const x = rx + i * (cw + gap), cp = U.card(cv, x, by, cw, bh, { r: 9 });
-                U.label(cv, c.label, cp.x, by + 28, T.dim, 11, 'left', 1.05);
-                cv.text(fitLine(cv, c.value, 25, cp.w, 'bold'), cp.x, by + 63, 25, c.color, { font: 'bold' });
-                if (bh > 80) cv.text(fitLine(cv, c.sub, 12, cp.w), cp.x, by + 84, 12, T.dim);
+                const x = rx + i * (cw + gap), cp = U.card(cv, x, by, cw, bh, { r: 8 });
+                U.label(cv, c.label, cp.x, by + 30, T.dim, 13, 'left', 0.9);
+                cv.text(fitLine(cv, c.value, 27, cp.w, 'bold'), cp.x, by + 68, 27, c.color, { font: 'bold' });
+                if (bh > 86) cv.text(fitLine(cv, c.sub, 14, cp.w), cp.x, by + 90, 14, T.dim);
             });
         }
 
@@ -467,54 +466,54 @@ mgu.run({
 
             /* левая сводка */
             const lx = X0, lw = 330, p = U.card(cv, lx, Y0, lw, h, { accent: 'M', r: 8 });
-            U.cardTitle(cv, p.x, Y0 + 32, 'Память ошибок', { accent: 'M' });
-            cv.text(scanner.scan ? String(view.counts.total) : '--', p.x, Y0 + 108, 76, scanner.scan ? (view.counts.active ? CORAL : total ? IVORY : MBLUE) : T.dim, { font: 'num' });
+            U.cardTitle(cv, p.x, Y0 + 34, 'Память ошибок', { accent: 'M', size: 15 });
+            cv.text(scanner.scan ? String(view.counts.total) : '--', p.x, Y0 + 104, 80, scanner.scan ? (view.counts.active ? CORAL : total ? IVORY : MBLUE) : T.dim, { font: 'num' });
             const foundLabel = !scanner.scan ? 'НЕТ ДАННЫХ' : total === 0 ? 'ОШИБОК НЕТ' : total === 1 ? 'НАЙДЕНА 1 ОШИБКА' : 'НАЙДЕНО ОШИБОК: ' + total;
-            U.label(cv, foundLabel, p.x, Y0 + 132, T.dim, 12, 'left', 1.15);
+            U.label(cv, foundLabel, p.x, Y0 + 130, T.dim, 13, 'left', 0.9);
             const rows = [['Активные', view.counts.active, CORAL], ['Ожидают', view.counts.pending, AMBER], ['Сохранённые', view.counts.stored, MBLUE], ['История', view.counts.history, T.dim]];
             rows.forEach((rw, i) => {
-                const yy = Y0 + 160 + i * 25;
-                cv.roundRect(p.x, yy - 12, 3, 13, 1.5, rw[2]);
-                cv.text(rw[0], p.x + 14, yy, 15, IVORY);
-                const bw = 100, bx = p.right - 96;
-                cv.roundRect(bx, yy - 9, bw, 4, 2, withAlpha(T.track, 0.98));
-                if (rw[1] > 0) cv.roundRect(bx, yy - 9, Math.max(4, Math.min(1, rw[1] / Math.max(1, view.counts.total || 1)) * bw), 4, 2, rw[2]);
-                cv.text(String(rw[1]), p.right, yy, 16, rw[1] ? rw[2] : T.dim, { font: 'num', align: 'right' });
+                const yy = Y0 + 156 + i * 25;
+                cv.roundRect(p.x, yy - 13, 4, 15, 2, rw[2]);
+                cv.text(rw[0], p.x + 14, yy, 17, IVORY);
+                const bw = 92, bx = p.right - 92;
+                cv.roundRect(bx, yy - 9, bw, 5, 2.5, withAlpha(T.track, 0.98));
+                if (rw[1] > 0) cv.roundRect(bx, yy - 9, Math.max(5, Math.min(1, rw[1] / Math.max(1, view.counts.total || 1)) * bw), 5, 2.5, rw[2]);
+                cv.text(String(rw[1]), p.right, yy, 18, rw[1] ? rw[2] : T.dim, { font: 'num', align: 'right' });
             });
-            cv.line(p.x, Y0 + 258, p.right, Y0 + 258, 1, withAlpha(T.panelEdge, 0.8));
+            cv.line(p.x, Y0 + 252, p.right, Y0 + 252, 1, withAlpha(T.panelEdge, 0.8));
             const msg = scanner.busy ? (scanner.message || 'Сканирование...') : (scanner.message || (scanner.scan ? 'Последний скан: ' + M.agoText(scanner.scan.at) : 'Откройте вкладку «Ошибки» или нажмите «Сканировать ошибки».'));
-            wrapLines(cv, msg, 14, p.w, 3).forEach((l, i) => cv.text(l, p.x, Y0 + 282 + i * 18, 14, T.dim));
+            wrapLines(cv, msg, 15, p.w, 2).forEach((l, i) => cv.text(l, p.x, Y0 + 276 + i * 19, 15, T.dim));
             const scope = settings.get('scope') === 'all' ? 'с учётом истории' : 'текущие ошибки';
-            cv.text('Область: ' + scope, p.x, Y0 + 340, 13, T.dim);
-            cv.text('Ответило блоков: ' + (scanner.scan ? scanner.answering() : '—'), p.x, Y0 + 358, 13, T.dim);
-            U.label(cv, 'Только чтение · сброс недоступен', p.x, Y0 + 380, MBLUE, 10, 'left', 0.8);
-            U.button(cv, p.x, Y0 + h - 60, p.w, 46, scanner.busy ? (scanner.phase === 'connecting' ? 'Подключение...' : 'Сканирование...') : 'Сканировать ошибки', startScan, { key: 'flt-scan', primary: true, color: MBLUE, disabled: scanner.busy });
+            cv.text('Область: ' + scope, p.x, Y0 + 322, 14, T.dim);
+            cv.text('Ответило блоков: ' + (scanner.scan ? scanner.answering() : '—'), p.x, Y0 + 342, 14, T.dim);
+            U.label(cv, 'Только чтение · сброс недоступен', p.x, Y0 + 366, MBLUE, 11, 'left', 0.8);
+            U.button(cv, p.x, Y0 + h - 56, p.w, 46, scanner.busy ? (scanner.phase === 'connecting' ? 'Подключение...' : 'Сканирование...') : 'Сканировать ошибки', startScan, { key: 'flt-scan', primary: true, color: MBLUE, disabled: scanner.busy, size: 16 });
 
             /* список */
             const listX = lx + lw + GAP, listW = 804, lp = U.card(cv, listX, Y0, listW, h, { accent: 'M', r: 8 });
-            U.cardTitle(cv, lp.x, Y0 + 32, 'Коды ошибок', { accent: 'M' });
-            cv.text('Стр. ' + (faultPage + 1) + ' из ' + listPages + ' · всего ' + total, lp.right, Y0 + 32, 13, T.dim, { align: 'right' });
+            U.cardTitle(cv, lp.x, Y0 + 34, 'Коды ошибок', { accent: 'M', size: 15 });
+            cv.text('Стр. ' + (faultPage + 1) + ' из ' + listPages + ' · всего ' + total, lp.right, Y0 + 34, 14, T.dim, { align: 'right' });
             const hx = lp.x, hw = lp.w;
-            U.label(cv, 'Код', hx + 22, Y0 + 68, T.dim, 11, 'left', 1);
-            U.label(cv, 'Блок', hx + 152, Y0 + 68, T.dim, 11, 'left', 1);
-            U.label(cv, 'Статус', hx + 494, Y0 + 68, T.dim, 11, 'left', 1);
-            U.label(cv, 'Новое', hx + hw - 12, Y0 + 68, T.dim, 11, 'right', 1);
-            cv.line(hx, Y0 + 80, hx + hw, Y0 + 80, 1, withAlpha(T.panelEdge, 0.8));
-            const rowStart = Y0 + 88, rowH = 44;
+            U.label(cv, 'Код', hx + 22, Y0 + 74, T.dim, 13, 'left', 0.9);
+            U.label(cv, 'Блок', hx + 164, Y0 + 74, T.dim, 13, 'left', 0.9);
+            U.label(cv, 'Статус', hx + 520, Y0 + 74, T.dim, 13, 'left', 0.9);
+            U.label(cv, 'Новое', hx + hw - 12, Y0 + 74, T.dim, 13, 'right', 0.9);
+            cv.line(hx, Y0 + 86, hx + hw, Y0 + 86, 1, withAlpha(T.panelEdge, 0.8));
+            const rowStart = Y0 + 96, rowH = 50;
             if (!total) {
-                const cy = rowStart + 120;
+                const cy = rowStart + 112;
                 if (!scanner.scan) {
-                    U.ring(cv, hx + hw / 2, cy - 14, 24, 4, 0, MBLUE, { a0: 0, span: 360, ticks: 12 });
-                    cv.text('Ожидание сканирования', hx + hw / 2, cy + 46, 24, IVORY, { font: 'bold', align: 'center' });
-                    cv.text('Нажмите «Сканировать ошибки», чтобы опросить все блоки (только чтение).', hx + hw / 2, cy + 74, 14, T.dim, { align: 'center' });
+                    U.ring(cv, hx + hw / 2, cy - 14, 26, 4, 0, MBLUE, { a0: 0, span: 360, ticks: 12 });
+                    cv.text('Ожидание сканирования', hx + hw / 2, cy + 48, 26, IVORY, { font: 'bold', align: 'center' });
+                    cv.text('Нажмите «Сканировать ошибки», чтобы опросить все блоки (только чтение).', hx + hw / 2, cy + 78, 16, T.dim, { align: 'center' });
                 } else if (scanner.answering() === 0) {
-                    cv.text('Ни один блок не ответил', hx + hw / 2, cy + 30, 25, AMBER, { font: 'bold', align: 'center' });
-                    cv.text('Включите зажигание и повторите сканирование.', hx + hw / 2, cy + 60, 14, T.dim, { align: 'center' });
+                    cv.text('Ни один блок не ответил', hx + hw / 2, cy + 32, 27, AMBER, { font: 'bold', align: 'center' });
+                    cv.text('Включите зажигание и повторите сканирование.', hx + hw / 2, cy + 64, 16, T.dim, { align: 'center' });
                 } else {
-                    U.ring(cv, hx + hw / 2, cy - 8, 26, 4, 1, MBLUE, { a0: 0, span: 360 });
-                    cv.polyline([[hx + hw / 2 - 12, cy - 8], [hx + hw / 2 - 3, cy + 1], [hx + hw / 2 + 13, cy - 17]], 3, MBLUE);
-                    cv.text('Ошибок нет', hx + hw / 2, cy + 54, 26, IVORY, { font: 'bold', align: 'center' });
-                    cv.text('Ответило блоков: ' + scanner.answering() + ' · память ошибок чиста', hx + hw / 2, cy + 82, 14, T.dim, { align: 'center' });
+                    U.ring(cv, hx + hw / 2, cy - 8, 28, 4, 1, MBLUE, { a0: 0, span: 360 });
+                    cv.polyline([[hx + hw / 2 - 13, cy - 8], [hx + hw / 2 - 3, cy + 2], [hx + hw / 2 + 14, cy - 18]], 3.2, MBLUE);
+                    cv.text('Ошибок нет', hx + hw / 2, cy + 56, 28, IVORY, { font: 'bold', align: 'center' });
+                    cv.text('Ответило блоков: ' + scanner.answering() + ' · память ошибок чиста', hx + hw / 2, cy + 86, 16, T.dim, { align: 'center' });
                 }
             } else {
                 for (let r = 0; r < per; r++) {
@@ -522,60 +521,60 @@ mgu.run({
                     if (idx >= total) break;
                     const f = all[idx], yy = rowStart + r * rowH, on = idx === selected;
                     const sevC = f.sev === 'crit' ? CORAL : f.sev === 'warn' ? AMBER : T.dim;
-                    if (on) { cv.roundRect(hx - 4, yy, hw + 8, rowH - 4, 4, withAlpha(MBLUE, 0.12)); cv.roundRect(hx - 4, yy + 2, 3, rowH - 8, 1.5, MBLUE); }
-                    cv.roundRect(hx + 5, yy + 10, 3, 23, 1.5, sevC);
-                    cv.text(f.code, hx + 20, yy + 27, 22, IVORY, { font: 'bold' });
-                    cv.text(fitLine(cv, ecuName(f.addr), 17, 318), hx + 152, yy + 24, 17, IVORY);
-                    cv.text('0x' + hex(f.addr), hx + 152, yy + 38, 10, T.dim, { font: 'bold' });
-                    U.pill(cv, hx + 494, yy + 9, U.pillWidth(cv, f.label, 11), 24, f.label, sevC, { size: 11 });
+                    if (on) { cv.roundRect(hx - 4, yy, hw + 8, rowH - 5, 4, withAlpha(MBLUE, 0.12)); cv.roundRect(hx - 4, yy + 3, 3, rowH - 11, 1.5, MBLUE); }
+                    cv.roundRect(hx + 5, yy + 12, 4, 24, 2, sevC);
+                    cv.text(f.code, hx + 22, yy + 32, 26, IVORY, { font: 'bold' });
+                    cv.text(fitLine(cv, ecuName(f.addr), 19, 330), hx + 164, yy + 27, 19, IVORY);
+                    cv.text('0x' + hex(f.addr), hx + 164, yy + 44, 12, T.dim, { font: 'bold' });
+                    U.pill(cv, hx + 520, yy + 11, U.pillWidth(cv, f.label, 13), 28, f.label, sevC, { size: 13 });
                     let tag = '—', tc = T.dim;
                     if (diff && diff.fresh.has(f.addr + ':' + f.code)) { tag = 'НОВОЕ'; tc = MBLUE; }
-                    cv.text(tag, hx + hw - 12, yy + 26, 11, tc, { font: 'bold', align: 'right', spacing: 0.6 });
-                    if (r < per - 1) cv.line(hx + 20, yy + rowH - 3, hx + hw, yy + rowH - 3, 1, withAlpha(T.panelEdge, 0.45));
-                    if (cv.own && cv.target) cv.target(hx, yy, hw, rowH - 4, () => openFaultDetail(idx), 'fault-' + idx, 7);
+                    cv.text(tag, hx + hw - 12, yy + 30, 13, tc, { font: 'bold', align: 'right', spacing: 0.5 });
+                    if (r < per - 1) cv.line(hx + 20, yy + rowH - 4, hx + hw, yy + rowH - 4, 1, withAlpha(T.panelEdge, 0.45));
+                    if (cv.own && cv.target) cv.target(hx, yy, hw, rowH - 5, () => openFaultDetail(idx), 'fault-' + idx, 7);
                 }
             }
             if (listPages > 1) {
-                const fy = Y0 + h - 46, bw = 116, bh = 30;
-                U.button(cv, hx, fy, bw, bh, '< Назад', () => { if (changeFaultPage(-1)) return render(); }, { key: 'fault-prev', color: MBLUE, disabled: faultPage <= 0, size: 13 });
-                U.button(cv, hx + hw - bw, fy, bw, bh, 'Вперёд >', () => { if (changeFaultPage(1)) return render(); }, { key: 'fault-next', color: MBLUE, disabled: faultPage >= listPages - 1, size: 13 });
-                cv.text('Стр. ' + (faultPage + 1) + ' из ' + listPages, hx + hw / 2, fy + 20, 13, T.dim, { align: 'center' });
+                const fy = Y0 + h - 48, bw = 138, bh = 36;
+                U.button(cv, hx, fy, bw, bh, '< Назад', () => { if (changeFaultPage(-1)) return render(); }, { key: 'fault-prev', color: MBLUE, disabled: faultPage <= 0, size: 15 });
+                U.button(cv, hx + hw - bw, fy, bw, bh, 'Вперёд >', () => { if (changeFaultPage(1)) return render(); }, { key: 'fault-next', color: MBLUE, disabled: faultPage >= listPages - 1, size: 15 });
+                cv.text('Стр. ' + (faultPage + 1) + ' из ' + listPages, hx + hw / 2, fy + 24, 15, T.dim, { align: 'center' });
                 const viewH = per * rowH, barH = Math.max(24, Math.round(viewH * per / Math.max(total, per)));
                 const barY = rowStart + Math.round((viewH - barH) * faultPage / Math.max(1, listPages - 1));
                 if (cv.scroll !== undefined) cv.scroll = { y: rowStart, bar: { x: lp.right - 4, y: barY, w: 4, h: barH } };
             } else {
-                cv.text(total ? 'Нажмите на ошибку — откроется полное описание и что она делает' : 'Листать нечего', hx, Y0 + h - 16, 12, T.dim);
+                cv.text(total ? 'Нажмите на ошибку — откроется полное описание и что она делает' : 'Листать нечего', hx, Y0 + h - 16, 14, T.dim);
             }
 
-            /* краткая карточка справа (полное описание открывается нажатием на строку) */
+            /* краткая карточка справа */
             const dx = listX + listW + GAP, dw = W - X0 - dx, dp = U.card(cv, dx, Y0, dw, h, { accent: CORAL, r: 8 });
-            U.cardTitle(cv, dp.x, Y0 + 32, 'Кратко об ошибке', { accent: CORAL });
+            U.cardTitle(cv, dp.x, Y0 + 34, 'Кратко об ошибке', { accent: CORAL, size: 15 });
             const f = all[selected];
             if (!f) {
-                cv.text('Выберите ошибку', dp.x, Y0 + 110, 24, IVORY, { font: 'bold' });
+                cv.text('Выберите ошибку', dp.x, Y0 + 112, 26, IVORY, { font: 'bold' });
                 const lines = ['Запустите сканирование, чтобы получить коды ошибок всех блоков.', 'Нажмите на строку списка — откроется полное описание ошибки и её влияние.'];
-                let ly = Y0 + 146;
-                lines.forEach((l) => { wrapLines(cv, l, 14, dp.w, 3).forEach((x) => { cv.text(x, dp.x, ly, 14, T.dim); ly += 20; }); ly += 8; });
-                U.label(cv, 'Только чтение · без записи и сброса', dp.x, Y0 + h - 22, MBLUE, 10, 'left', 0.8);
+                let ly = Y0 + 150;
+                lines.forEach((l) => { wrapLines(cv, l, 16, dp.w, 3).forEach((x) => { cv.text(x, dp.x, ly, 16, T.dim); ly += 22; }); ly += 8; });
+                U.label(cv, 'Только чтение · без записи и сброса', dp.x, Y0 + h - 22, MBLUE, 11, 'left', 0.8);
                 return;
             }
-            cv.text(f.code, dp.x, Y0 + 88, 40, IVORY, { font: 'bold' });
-            cv.text(fitLine(cv, ecuName(f.addr), 18, dp.w - 10), dp.x, Y0 + 116, 18, IVORY, { font: 'bold' });
-            cv.text('Адрес блока: 0x' + hex(f.addr), dp.x, Y0 + 138, 13, T.dim);
+            cv.text(f.code, dp.x, Y0 + 96, 46, IVORY, { font: 'bold' });
+            cv.text(fitLine(cv, ecuName(f.addr), 21, dp.w - 10), dp.x, Y0 + 128, 21, IVORY, { font: 'bold' });
+            cv.text('Адрес блока: 0x' + hex(f.addr), dp.x, Y0 + 152, 14, T.dim);
             const sc = f.sev === 'crit' ? CORAL : f.sev === 'warn' ? AMBER : T.dim;
-            U.pill(cv, dp.x, Y0 + 152, U.pillWidth(cv, f.label, 12), 24, f.label, sc, { size: 12 });
-            cv.text('Байт статуса 0x' + hex(f.status) + ' · бит: ' + statusBitsOn(f.status) + '/8', dp.right, Y0 + 169, 11, T.dim, { align: 'right' });
-            cv.line(dp.x, Y0 + 188, dp.right, Y0 + 188, 1, withAlpha(T.panelEdge, 0.8));
+            U.pill(cv, dp.x, Y0 + 166, U.pillWidth(cv, f.label, 14), 28, f.label, sc, { size: 14 });
+            cv.text('Байт статуса 0x' + hex(f.status) + ' · бит: ' + statusBitsOn(f.status) + '/8', dp.right, Y0 + 185, 12, T.dim, { align: 'right' });
+            cv.line(dp.x, Y0 + 204, dp.right, Y0 + 204, 1, withAlpha(T.panelEdge, 0.8));
             const key = f.addr + ':' + f.code;
             const d = (faultDescKey === key && faultDesc) ? faultDesc : scanner.describe(f.addr, f.code);
-            U.label(cv, 'Описание', dp.x, Y0 + 214, T.dim, 10, 'left', 0.9);
+            U.label(cv, 'Описание', dp.x, Y0 + 230, T.dim, 12, 'left', 0.9);
             const dtxt = d.text ? ((d.possible ? 'Возможное описание: ' : '') + d.text) : 'Описание в локальной базе не найдено — нажмите, чтобы открыть карточку ошибки.';
-            let ly = Y0 + 238;
-            wrapLines(cv, dtxt, 15, dp.w, 3, 'bold').forEach((l) => { cv.text(l, dp.x, ly, 15, d.possible ? AMBER : IVORY, { font: 'bold' }); ly += 20; });
-            U.label(cv, 'Что это значит', dp.x, Y0 + 326, T.dim, 10, 'left', 0.9);
-            let ly2 = Y0 + 348;
-            wrapLines(cv, d.what, 13, dp.w, 3).forEach((l) => { cv.text(l, dp.x, ly2, 13, T.dim); ly2 += 17; });
-            U.button(cv, dp.x, Y0 + h - 52, dp.w, 36, 'Открыть полное описание', () => openFaultDetail(selected), { key: 'open-detail', primary: true, color: MBLUE, size: 13 });
+            let ly = Y0 + 256;
+            wrapLines(cv, dtxt, 17, dp.w, 3, 'bold').forEach((l) => { cv.text(l, dp.x, ly, 17, d.possible ? AMBER : IVORY, { font: 'bold' }); ly += 23; });
+            U.label(cv, 'Что это значит', dp.x, Y0 + 336, T.dim, 12, 'left', 0.9);
+            let ly2 = Y0 + 360;
+            wrapLines(cv, d.what, 15, dp.w, 2).forEach((l) => { cv.text(l, dp.x, ly2, 15, T.dim); ly2 += 20; });
+            U.button(cv, dp.x, Y0 + h - 54, dp.w, 38, 'Открыть полное описание', () => openFaultDetail(selected), { key: 'open-detail', primary: true, color: MBLUE, size: 15 });
         }
         function statusBitsOn(b) { let n = 0; for (let i = 0; i < 8; i++) if (b & (1 << i)) n++; return n; }
         function statusMeaning(f) {
@@ -591,77 +590,75 @@ mgu.run({
             if (!f) { faultDetail = false; return; }
             const bottom = G.pageBottom(cv);
             const sc = f.sev === 'crit' ? CORAL : f.sev === 'warn' ? AMBER : T.dim;
-            const cw = cv.textWidth(f.code, 40, { font: 'bold' });
+            const cw = cv.textWidth(f.code, 46, { font: 'bold' });
             /* верхняя строка */
-            U.button(cv, 44, 62, 168, 34, '< К списку', () => { faultDetail = false; return render(); }, { key: 'fault-back', color: MBLUE, size: 13 });
-            cv.text(f.code, 232, 96, 40, IVORY, { font: 'bold' });
-            const ux = 232 + cw + 22;
-            cv.text(fitLine(cv, ecuName(f.addr), 20, 560, 'bold'), ux, 90, 20, IVORY, { font: 'bold' });
-            cv.text('Адрес блока: 0x' + hex(f.addr) + ' · ошибка ' + (selected + 1) + ' из ' + all.length, ux, 110, 12, T.dim);
-            U.button(cv, 1262, 62, 118, 34, '< Пред.', () => moveFault(-1), { key: 'fault-prev-d', color: MBLUE, size: 13 });
-            U.button(cv, 1390, 62, 150, 34, 'След. >', () => moveFault(1), { key: 'fault-next-d', color: MBLUE, size: 13 });
+            U.button(cv, 44, 62, 178, 38, '< К списку', () => { faultDetail = false; return render(); }, { key: 'fault-back', color: MBLUE, size: 15 });
+            cv.text(f.code, 242, 99, 46, IVORY, { font: 'bold' });
+            const ux = 242 + cw + 22;
+            cv.text(fitLine(cv, ecuName(f.addr), 22, 520, 'bold'), ux, 92, 22, IVORY, { font: 'bold' });
+            cv.text('Адрес блока: 0x' + hex(f.addr) + ' · ошибка ' + (selected + 1) + ' из ' + all.length, ux, 114, 14, T.dim);
+            U.button(cv, 1240, 62, 134, 38, '< Пред.', () => moveFault(-1), { key: 'fault-prev-d', color: MBLUE, size: 15 });
+            U.button(cv, 1384, 62, 170, 38, 'След. >', () => moveFault(1), { key: 'fault-next-d', color: MBLUE, size: 15 });
 
-            const top = 128, ch = bottom - top - 8;
+            const top = 134, ch = bottom - top - 8;
             const key = f.addr + ':' + f.code;
             const d = (faultDescKey === key && faultDesc) ? faultDesc : scanner.describe(f.addr, f.code);
 
             /* левая карточка: описание и пояснение */
             const lw = 980, lp = U.card(cv, X0, top, lw, ch, { accent: 'M', r: 8 });
-            U.cardTitle(cv, lp.x, top + 30, 'Описание ошибки', { accent: 'M' });
-            U.pill(cv, lp.right - U.pillWidth(cv, f.label, 12) - 210, top + 14, U.pillWidth(cv, f.label, 12), 24, f.label, sc, { size: 12 });
-            cv.text('Байт статуса 0x' + hex(f.status) + ' · бит: ' + statusBitsOn(f.status) + '/8', lp.right, top + 31, 11, T.dim, { align: 'right' });
-            let y = top + 66;
+            U.cardTitle(cv, lp.x, top + 32, 'Описание ошибки', { accent: 'M', size: 15 });
+            U.pill(cv, lp.right - U.pillWidth(cv, f.label, 13) - 230, top + 14, U.pillWidth(cv, f.label, 13), 26, f.label, sc, { size: 13 });
+            cv.text('Байт статуса 0x' + hex(f.status) + ' · бит: ' + statusBitsOn(f.status) + '/8', lp.right, top + 33, 12, T.dim, { align: 'right' });
+            let y = top + 68;
             const descText = d.text ? ((d.possible ? 'Возможное описание: ' : '') + d.text) : 'Описание для этого кода в локальной базе не найдено. Ниже приведены биты статуса ISO 14229 и общие рекомендации.';
-            const dLines = wrapLines(cv, descText, 18, lp.w, 3, 'bold');
-            dLines.forEach((l) => { cv.text(l, lp.x, y, 18, d.possible ? AMBER : IVORY, { font: 'bold' }); y += 24; });
+            wrapLines(cv, descText, 20, lp.w, 3, 'bold').forEach((l) => { cv.text(l, lp.x, y, 20, d.possible ? AMBER : IVORY, { font: 'bold' }); y += 26; });
             y += 8;
             cv.line(lp.x, y - 10, lp.right, y - 10, 1, withAlpha(T.panelEdge, 0.8));
-            U.label(cv, 'Что это значит и на что влияет', lp.x, y + 12, MBLUE, 11, 'left', 1.0); y += 34;
-            const wLines = wrapLines(cv, d.what, 15, lp.w, 6);
-            wLines.forEach((l) => { cv.text(l, lp.x, y, 15, IVORY); y += 19; });
+            U.label(cv, 'Что это значит и на что влияет', lp.x, y + 12, MBLUE, 12, 'left', 0.9); y += 34;
+            wrapLines(cv, d.what, 16, lp.w, 5).forEach((l) => { cv.text(l, lp.x, y, 16, IVORY); y += 21; });
             y += 10;
             cv.line(lp.x, y - 8, lp.right, y - 8, 1, withAlpha(T.panelEdge, 0.8));
-            U.label(cv, 'Что проверить', lp.x, y + 12, AMBER, 11, 'left', 1.0); y += 32;
-            const cLines = wrapLines(cv, d.check, 15, lp.w, Math.max(2, Math.floor((lp.bottom - 24 - y) / 19)));
-            cLines.forEach((l) => { cv.text(l, lp.x, y, 15, T.dim); y += 19; });
+            U.label(cv, 'Что проверить', lp.x, y + 12, AMBER, 12, 'left', 0.9); y += 32;
+            const cLines = wrapLines(cv, d.check, 16, lp.w, Math.max(2, Math.floor((lp.bottom - 22 - y) / 21)));
+            cLines.forEach((l) => { cv.text(l, lp.x, y, 16, T.dim); y += 21; });
             const src = 'Источник: локальная база DTC (idrive7-apps)' + (d.variant ? ' · блок ' + d.variant : '') + ' · приложение только читает данные и не выполняет сброс/ремонт.';
-            cv.text(fitLine(cv, src, 10, lp.w), lp.x, lp.bottom, 10, T.dim);
+            cv.text(fitLine(cv, src, 11, lp.w), lp.x, lp.bottom, 11, T.dim);
 
             /* правая карточка: статус, биты, снимок */
             const rx = X0 + lw + GAP, rw = W - X0 - rx, rp = U.card(cv, rx, top, rw, ch, { accent: CORAL, r: 8 });
-            U.cardTitle(cv, rp.x, top + 30, 'Статус и данные', { accent: CORAL });
-            let ry = top + 58;
-            wrapLines(cv, statusMeaning(f), 13, rp.w, 2).forEach((l) => { cv.text(l, rp.x, ry, 13, f.key === 'active' ? CORAL : (f.key === 'pending' ? AMBER : T.dim)); ry += 18; });
+            U.cardTitle(cv, rp.x, top + 32, 'Статус и данные', { accent: CORAL, size: 15 });
+            let ry = top + 64;
+            wrapLines(cv, statusMeaning(f), 15, rp.w, 2).forEach((l) => { cv.text(l, rp.x, ry, 15, f.key === 'active' ? CORAL : (f.key === 'pending' ? AMBER : T.dim)); ry += 20; });
             ry += 8;
             const bits = M.statusBits(f.status), colW = Math.floor((rp.w - 14) / 2);
             bits.forEach((b, i) => {
-                const bx = rp.x + (i % 2) * (colW + 14), by = ry + Math.floor(i / 2) * 22;
-                cv.circle(bx + 3, by - 4, b.on ? 3.2 : 2.4, b.on ? sc : withAlpha(T.track, 0.98));
-                cv.text(fitLine(cv, b.name, 13, colW - 16), bx + 12, by, 13, b.on ? IVORY : T.dim);
+                const bx = rp.x + (i % 2) * (colW + 14), by = ry + Math.floor(i / 2) * 23;
+                cv.circle(bx + 3, by - 4, b.on ? 3.4 : 2.6, b.on ? sc : withAlpha(T.track, 0.98));
+                cv.text(fitLine(cv, b.name, 15, colW - 16), bx + 13, by, 15, b.on ? IVORY : T.dim);
             });
-            ry += 4 * 22 + 12;
+            ry += 4 * 23 + 10;
             cv.line(rp.x, ry, rp.right, ry, 1, withAlpha(T.panelEdge, 0.8));
+            ry += 26;
+            U.label(cv, 'Снимок и расширенные данные', rp.x, ry, T.dim, 12, 'left', 0.9);
+            cv.text('Только чтение', rp.right, ry, 12, MBLUE, { align: 'right' });
             ry += 24;
-            U.label(cv, 'Снимок и расширенные данные', rp.x, ry, T.dim, 10, 'left', 0.9);
-            cv.text('Только чтение', rp.right, ry, 10, MBLUE, { align: 'right' });
-            ry += 22;
             const cx2 = scanner.context && scanner.contextKey === key ? scanner.context : null;
-            const btnY = rp.bottom - 36;
-            if (cx2 && cx2.loading) cv.text('Чтение снимка...', rp.x, ry, 14, AMBER);
-            else if (cx2 && cx2.error) cv.text('Не удалось прочитать снимок (блок не ответил).', rp.x, ry, 13, CORAL);
+            const btnY = rp.bottom - 38;
+            if (cx2 && cx2.loading) cv.text('Чтение снимка...', rp.x, ry, 16, AMBER);
+            else if (cx2 && cx2.error) cv.text('Не удалось прочитать снимок (блок не ответил).', rp.x, ry, 15, CORAL);
             else if (cx2) {
                 const lines = [];
                 if (!cx2.ids) lines.push(cx2.refused && cx2.refused.snapshots != null ? 'Список снимков отклонён (NRC 0x' + hex(cx2.refused.snapshots) + ')' : 'Блок не отдал список снимков');
                 else if (!cx2.snapshots.length) lines.push('Снимки блоком не сохранены');
-                (cx2.snapshots || []).slice(0, 3).forEach((s) => lines.push('Снимок ' + s.record + ' · DID ' + hex(s.did || 0, 4) + ' · ' + fitLine(cv, M.bytesHex(s.data), 12, rp.w - 158)));
-                if (cx2.extended) lines.push('Расш. · ' + fitLine(cv, M.bytesHex(cx2.extended.data), 12, rp.w - 56));
+                (cx2.snapshots || []).slice(0, 3).forEach((s) => lines.push('Снимок ' + s.record + ' · DID ' + hex(s.did || 0, 4) + ' · ' + fitLine(cv, M.bytesHex(s.data), 14, rp.w - 176)));
+                if (cx2.extended) lines.push('Расш. · ' + fitLine(cv, M.bytesHex(cx2.extended.data), 14, rp.w - 62));
                 if (!lines.length) lines.push('Данных снимка нет');
-                lines.slice(0, 5).forEach((l, i) => cv.text(l, rp.x, ry + i * 17, 12, i === 0 ? (cx2.demo ? AMBER : IVORY) : T.dim));
+                lines.slice(0, 4).forEach((l, i) => cv.text(l, rp.x, ry + i * 20, 14, i === 0 ? (cx2.demo ? AMBER : IVORY) : T.dim));
             } else {
-                cv.text('Снимок ещё не прочитан.', rp.x, ry, 13, T.dim);
-                cv.text('Нажмите кнопку ниже — блок отдаст записи (19 03/04/06).', rp.x, ry + 19, 13, T.dim);
+                cv.text('Снимок ещё не прочитан.', rp.x, ry, 15, T.dim);
+                cv.text('Нажмите кнопку ниже — блок отдаст записи (19 03/04/06).', rp.x, ry + 22, 15, T.dim);
             }
-            U.button(cv, rp.x, btnY, rp.w, 34, (cx2 && cx2.loading) ? 'Чтение...' : 'Прочитать снимок', () => { scanner.context = null; scanner.contextKey = null; return scanner.readContext(f.addr, f.code); }, { key: 'ctx-read', color: MBLUE, disabled: !!(cx2 && cx2.loading), size: 13 });
+            U.button(cv, rp.x, btnY, rp.w, 36, (cx2 && cx2.loading) ? 'Чтение...' : 'Прочитать снимок', () => { scanner.context = null; scanner.contextKey = null; return scanner.readContext(f.addr, f.code); }, { key: 'ctx-read', color: MBLUE, disabled: !!(cx2 && cx2.loading), size: 15 });
         }
 
         /* ================= ДАТЧИКИ ================= */
@@ -693,17 +690,17 @@ mgu.run({
             cards.forEach((c, i) => {
                 const x = rx0 + (i % 2) * (cw + gap), y = Y0 + Math.floor(i / 2) * (ch + gap);
                 const p = U.card(cv, x, y, cw, ch, { accent: c.color, r: 8 });
-                U.label(cv, c.label, p.x, y + 30, T.dim, 12, 'left', 1.05);
+                U.label(cv, c.label, p.x, y + 34, T.dim, 14, 'left', 0.9);
                 const vc = (c.color === MBLUE || c.color === MINT) ? IVORY : c.color;
-                const vw = cv.text(U.formatNumber(c.value, c.d), p.x, y + 79, 42, c.value == null ? T.dim : vc, { font: 'num' });
-                cv.text(c.unit, p.x + vw + 6, y + 79, 15, T.dim, { font: 'bold', spacing: 0.2 });
-                U.sparkline(cv, c.hist || hist(c.id), p.x, y + 90, p.w, 18, c.color, { windowMs: 120000, fillA: 0.12, width: 2.2 });
+                const vw = cv.text(U.formatNumber(c.value, c.d), p.x, y + 86, 50, c.value == null ? T.dim : vc, { font: 'num' });
+                cv.text(c.unit, p.x + vw + 7, y + 86, 18, T.dim, { font: 'bold', spacing: 0.2 });
+                U.sparkline(cv, c.hist || hist(c.id), p.x, y + 94, p.w, 16, c.color, { windowMs: 120000, fillA: 0.12, width: 2.4 });
             });
 
             const cy = Y0 + eh + gap, chH = bottom - cy;
             const cp = U.card(cv, X0, cy, W - 2 * X0, chH, { accent: 'M', r: 8 });
-            U.cardTitle(cv, cp.x, cy + 28, 'Тренды', { accent: 'M' });
-            cv.text('Последние 5 минут · текущие значения', cp.right, cy + 28, 12, T.dim, { align: 'right' });
+            U.cardTitle(cv, cp.x, cy + 32, 'Тренды', { accent: 'M', size: 15 });
+            cv.text('Последние 5 минут · текущие значения', cp.right, cy + 32, 14, T.dim, { align: 'right' });
             const panels = [
                 { label: 'Обороты', unit: 'об/мин', color: MBLUE, hist: hist('rpm'), value: val('rpm', 5000), d: 0 },
                 { label: 'Скорость', unit: U1.speedU, color: MRED, hist: convHist(hist('speed'), U1.speed), value: val('speed', 5000) == null ? null : U1.speed(val('speed', 5000)), d: 0 },
@@ -716,45 +713,64 @@ mgu.run({
             panels.forEach((pn, i) => {
                 const px = cp.x + i * (pw + 20), top = cy + 44, ph = chH - 44 - 14;
                 if (i > 0) cv.line(px - 10, top + 6, px - 10, cy + chH - 14, 1, withAlpha(T.panelEdge, 0.6));
-                cv.text(pn.label, px, top + 4, 12, T.dim, { font: 'bold', spacing: 0.3 });
+                cv.text(pn.label, px, top + 4, 14, T.dim, { font: 'bold', spacing: 0.3 });
                 if (pn.series) {
-                    cv.text(U.formatNumber(val('coolant', 5000) == null ? null : U1.temp(val('coolant', 5000)), 0) + ' / ' + U.formatNumber(val('oil', 5000) == null ? null : U1.temp(val('oil', 5000)), 0) + ' ' + U1.tempU, px + pw, top + 4, 12, IVORY, { align: 'right' });
-                    U.multiChart(cv, px, top + 16, pw, ph - 16, pn.series, { windowMs: 300000, rows: 2, cols: 6, empty: 'Ожидание температуры...' });
+                    cv.text(U.formatNumber(val('coolant', 5000) == null ? null : U1.temp(val('coolant', 5000)), 0) + ' / ' + U.formatNumber(val('oil', 5000) == null ? null : U1.temp(val('oil', 5000)), 0) + ' ' + U1.tempU, px + pw, top + 4, 14, IVORY, { align: 'right' });
+                    U.multiChart(cv, px, top + 18, pw, ph - 18, pn.series, { windowMs: 300000, rows: 2, cols: 6, empty: 'Ожидание температуры...' });
                 } else {
-                    cv.text(U.formatNumber(pn.value, pn.d) + ' ' + pn.unit, px + pw, top + 4, 12, IVORY, { align: 'right' });
-                    U.multiChart(cv, px, top + 16, pw, ph - 16, [{ hist: pn.hist, color: pn.color, fillA: 0.11, width: 2.3 }], { windowMs: 300000, rows: 2, cols: 6, empty: 'Ожидание данных...' });
+                    cv.text(U.formatNumber(pn.value, pn.d) + ' ' + pn.unit, px + pw, top + 4, 14, IVORY, { align: 'right' });
+                    U.multiChart(cv, px, top + 18, pw, ph - 18, [{ hist: pn.hist, color: pn.color, fillA: 0.11, width: 2.5 }], { windowMs: 300000, rows: 2, cols: 6, empty: 'Ожидание данных...' });
                 }
             });
         }
 
         /* ================= СИСТЕМЫ ================= */
         function drawSystems(cv, h) {
-            const U1 = units(), gap = GAP;
-            const cw = Math.floor((W - 2 * X0 - gap) / 2), chh = Math.floor((h - gap) / 2);
-            const xs = [X0, X0 + cw + gap], ys = [Y0, Y0 + chh + gap];
+            const U1 = units(), bottom = Y0 + h;
             const batt = val('batteryPct', 20000), cool = val('coolant', 20000), oil = val('oil', 20000), gb = val('gearbox', 20000), amb = val('ambient', 30000);
 
-            /* АКБ */
-            let x = xs[0], y = ys[0], p = U.card(cv, x, y, cw, chh, { accent: 'M', r: 8 });
-            U.cardTitle(cv, p.x, y + 30, 'АКБ 12 В', { accent: 'M' });
-            const bcx = x + 102, bcy = y + chh / 2 + 6;
-            const bc = batteryColor(batt);
-            U.ring(cv, bcx, bcy, 58, 7, batt == null ? 0 : batt / 100, bc, { a0: -135, span: 270, ticks: 16 });
-            cv.text(batt == null ? '--' : String(Math.round(batt)), bcx, bcy + 12, 38, batt == null ? T.dim : IVORY, { font: 'num', align: 'center' });
-            cv.text('%', bcx, bcy + 32, 14, T.dim, { align: 'center' });
-            U.label(cv, 'Заряд', bcx, bcy + 86, T.dim, 10, 'center', 1);
-            const vx = p.x + 198, vv = volt != null && Date.now() - voltAt < 60000 ? volt : (demoActive ? 14.1 : null);
-            const vw = vv == null ? 52 : cv.textWidth(vv.toFixed(1), 46, { font: 'num' });
-            cv.text(vv == null ? '--' : vv.toFixed(1), vx, y + 92, 46, vv == null ? T.dim : (vv < 12.2 ? CORAL : vv > 15.2 ? AMBER : IVORY), { font: 'num' });
-            cv.text('В', vx + vw + 7, y + 92, 18, T.dim, { font: 'bold' });
+            /* Шины: высокий блок слева, машина строго сверху и смотрит ПЕРЕДОМ ВВЕРХ */
+            const tx = X0, tw = 440, tp = U.card(cv, tx, Y0, tw, h, { accent: 'M', r: 8 });
+            U.cardTitle(cv, tp.x, Y0 + 34, 'Шины', { accent: 'M', size: 15 });
+            const tyreKeys = ['FL', 'FR', 'RL', 'RR'];
+            const anyTyre = tyreKeys.some((k) => val('p' + k, 30000) != null);
+            if (!anyTyre) {
+                cv.text('Авто не передаёт данные о шинах', tx + tw / 2, Y0 + h / 2, 22, T.dim, { align: 'center' });
+            } else {
+                const td = {};
+                tyreKeys.forEach((k) => { td['p' + k] = val('p' + k, 30000); td['pt' + k] = val('pt' + k, 30000); td['t' + k] = val('t' + k, 30000); });
+                CarView.drawCarTyres(cv, tx + 20, Y0 + 44, tw - 40, h - 52, td, {
+                    press: U1.press, pressU: U1.pressU, temp: U1.temp, tempU: U1.tempU,
+                    decimals: settings.get('units') === 'imperial' ? 0 : 1, now: Date.now(),
+                });
+            }
+
+            const rx = tx + tw + GAP, rw = W - X0 - rx, gap = GAP;
+            const topW1 = 540, topW2 = rw - topW1 - gap, topH = 222;
+
+            /* АКБ 12 В */
+            let x = rx, y = Y0, w = topW1, chh = topH;
+            let p = U.card(cv, x, y, w, chh, { accent: 'M', r: 8 });
+            U.cardTitle(cv, p.x, y + 34, 'АКБ 12 В', { accent: 'M', size: 15 });
+            const bcx = x + 108, bcy = y + 118, bc = batteryColor(batt);
+            U.ring(cv, bcx, bcy, 58, 8, batt == null ? 0 : batt / 100, bc, { a0: -135, span: 270, ticks: 16 });
+            cv.text(batt == null ? '--' : String(Math.round(batt)), bcx, bcy + 14, 40, batt == null ? T.dim : IVORY, { font: 'num', align: 'center' });
+            cv.text('%', bcx, bcy + 36, 16, T.dim, { align: 'center' });
+            U.label(cv, 'Заряд', bcx, y + chh - 22, T.dim, 13, 'center', 0.9);
+            const vx = p.x + 198, vwid = p.right - vx;
+            const vv = volt != null && Date.now() - voltAt < 60000 ? volt : (demoActive ? 14.1 : null);
+            const vw = vv == null ? 58 : cv.textWidth(vv.toFixed(1), 52, { font: 'num' });
+            cv.text(vv == null ? '--' : vv.toFixed(1), vx, y + 104, 52, vv == null ? T.dim : (vv < 12.2 ? CORAL : vv > 15.2 ? AMBER : IVORY), { font: 'num' });
+            cv.text('В', vx + vw + 8, y + 104, 21, T.dim, { font: 'bold' });
             const vState = vv == null ? 'Напряжение ещё не прочитано' : vv < 12.2 ? 'Низкое — проверьте АКБ и зарядку' : vv < 13.2 ? 'Напряжение покоя' : vv > 15.2 ? 'Повышенное напряжение зарядки' : 'Зарядка идёт';
-            cv.text(fitLine(cv, vState, 14, p.right - vx), vx, y + 116, 14, vv != null && vv < 12.2 ? CORAL : T.dim);
-            U.sparkline(cv, hist('batteryPct'), vx, y + 130, p.right - vx, 44, bc, { windowMs: 300000, fillA: 0.12, width: 2.4 });
-            cv.text(fitLine(cv, 'Напряжение АКБ читается по запросу (только чтение).', 12, p.right - vx), vx, y + chh - 18, 12, T.dim);
+            cv.text(fitLine(cv, vState, 16, vwid), vx, y + 136, 16, vv != null && vv < 12.2 ? CORAL : T.dim);
+            U.sparkline(cv, hist('batteryPct'), vx, y + 142, vwid, 42, bc, { windowMs: 300000, fillA: 0.1, width: 2.4 });
+            cv.text(fitLine(cv, 'Напряжение АКБ читается по запросу (только чтение).', 13, vwid), vx, y + chh - 18, 13, T.dim);
 
             /* Температуры */
-            x = xs[1]; y = ys[0]; p = U.card(cv, x, y, cw, chh, { accent: AMBER, r: 8 });
-            U.cardTitle(cv, p.x, y + 30, 'Температуры', { accent: AMBER });
+            x = rx + topW1 + gap; y = Y0; w = topW2;
+            p = U.card(cv, x, y, w, chh, { accent: AMBER, r: 8 });
+            U.cardTitle(cv, p.x, y + 34, 'Температуры', { accent: AMBER, size: 15 });
             const th = [
                 { label: 'ОЖ', v: cool, min: 40, max: 130, color: tempColor(cool, 'coolant'), unit: U1.tempU, normal: [70, 105], redFrom: 115 },
                 { label: 'Масло ДВС', v: oil, min: 50, max: 150, color: tempColor(oil, 'oil'), unit: U1.tempU, normal: [70, 120], redFrom: 135 },
@@ -762,50 +778,35 @@ mgu.run({
                 { label: 'За бортом', v: amb, min: -20, max: 45, color: MBLUE, unit: U1.tempU, normal: null, redFrom: null },
             ];
             th.forEach((r, i) => {
-                const yy = y + 68 + i * 34;
-                cv.text(r.label, p.x, yy, 15, IVORY);
+                const yy = y + 72 + i * 36;
+                cv.text(r.label, p.x, yy, 17, IVORY);
                 const vc = r.v == null ? T.dim : (r.color === MBLUE || r.color === MINT ? IVORY : r.color);
-                cv.text(r.v == null ? '-- ' + r.unit : U.formatNumber(U1.temp(r.v), 0) + ' ' + r.unit, p.right, yy, 18, vc, { font: 'bold', align: 'right' });
-                U.hbar(cv, p.x, yy + 8, p.w, 5, r.v, r.min, r.max, r.color, r.redFrom != null ? { redFrom: r.redFrom } : undefined);
-                if (r.normal) { cv.fillRect(p.x + p.w * (r.normal[0] - r.min) / (r.max - r.min), yy + 6, 1, 9, withAlpha(T.text, 0.26)); cv.fillRect(p.x + p.w * (r.normal[1] - r.min) / (r.max - r.min), yy + 6, 1, 9, withAlpha(T.text, 0.26)); }
+                cv.text(r.v == null ? '-- ' + r.unit : U.formatNumber(U1.temp(r.v), 0) + ' ' + r.unit, p.right, yy, 20, vc, { font: 'bold', align: 'right' });
+                U.hbar(cv, p.x, yy + 10, p.w, 6, r.v, r.min, r.max, r.color, r.redFrom != null ? { redFrom: r.redFrom } : undefined);
+                if (r.normal) { cv.fillRect(p.x + p.w * (r.normal[0] - r.min) / (r.max - r.min), yy + 8, 1.5, 10, withAlpha(T.text, 0.3)); cv.fillRect(p.x + p.w * (r.normal[1] - r.min) / (r.max - r.min), yy + 8, 1.5, 10, withAlpha(T.text, 0.3)); }
             });
 
-            /* Шины */
-            x = xs[0]; y = ys[1]; p = U.card(cv, x, y, cw, chh, { accent: 'M', r: 8 });
-            U.cardTitle(cv, p.x, y + 30, 'Шины', { accent: 'M' });
-            const tyreKeys = ['FL', 'FR', 'RL', 'RR'];
-            const anyTyre = tyreKeys.some((k) => val('p' + k, 30000) != null);
-            if (!anyTyre) {
-                cv.text('Авто не передаёт данные о шинах', x + cw / 2, y + chh / 2 + 12, 20, T.dim, { align: 'center' });
-            } else {
-                const td = {};
-                tyreKeys.forEach((k) => { td['p' + k] = val('p' + k, 30000); td['pt' + k] = val('pt' + k, 30000); td['t' + k] = val('t' + k, 30000); });
-                CarView.drawCarTyres(cv, p.x, y + 42, p.w, chh - 42 - 8, td, {
-                    press: U1.press, pressU: U1.pressU, temp: U1.temp, tempU: U1.tempU,
-                    decimals: settings.get('units') === 'imperial' ? 0 : 1, now: Date.now(),
-                });
-            }
-
             /* Обслуживание */
-            x = xs[1]; y = ys[1]; p = U.card(cv, x, y, cw, chh, { accent: 'M', r: 8 });
-            U.cardTitle(cv, p.x, y + 30, 'Обслуживание', { accent: 'M' });
+            x = rx; y = Y0 + topH + gap; w = rw; chh = bottom - y;
+            p = U.card(cv, x, y, w, chh, { accent: 'M', r: 8 });
+            U.cardTitle(cv, p.x, y + 34, 'Обслуживание', { accent: 'M', size: 15 });
             const cbs = cbsList();
             if (!cbs.length) {
-                cv.text('Авто не передаёт данные ТО', x + cw / 2, y + chh / 2 + 6, 20, T.dim, { align: 'center' });
-                cv.text('Список появится, когда приборная панель его передаст.', x + cw / 2, y + chh / 2 + 36, 13, T.dim, { align: 'center' });
+                cv.text('Авто не передаёт данные ТО', x + w / 2, y + chh / 2 + 4, 22, T.dim, { align: 'center' });
+                cv.text('Список появится, когда приборная панель его передаст.', x + w / 2, y + chh / 2 + 38, 15, T.dim, { align: 'center' });
             } else {
-                const COL = { 1: CORAL, 2: AMBER, 4: AMBER, 3: MINT, 0: T.dim };
+                const COL = { 1: CORAL, 2: AMBER, 4: AMBER, 3: MBLUE, 0: T.dim };
                 cbs.slice(0, 4).forEach((s, i) => {
-                    const yy = y + 66 + i * 33, c = COL[s.colour] || T.dim;
-                    cv.roundRect(p.x, yy - 13, 3, 14, 1.5, c);
-                    cv.text(fitLine(cv, s.name, 16, 300), p.x + 12, yy, 16, IVORY, { font: 'bold' });
+                    const yy = y + 74 + i * 35, c = COL[s.colour] || T.dim;
+                    cv.roundRect(p.x, yy - 15, 4, 17, 2, c);
+                    cv.text(fitLine(cv, s.name, 18, 420), p.x + 16, yy, 18, IVORY, { font: 'bold' });
                     const state = s.colour === 1 ? 'Пора' : s.colour === 2 || s.colour === 4 ? 'Скоро' : s.colour === 3 ? 'ОК' : '';
                     const right = [s.way, s.date].filter(Boolean).join(' · ');
-                    if (right) cv.text(fitLine(cv, right, 14, 250), p.right, yy, 14, c, { align: 'right' });
-                    else if (state) cv.text(state, p.right, yy, 14, c, { align: 'right', font: 'bold' });
+                    if (right) cv.text(fitLine(cv, right, 17, 420), p.right, yy, 17, c, { align: 'right' });
+                    else if (state) cv.text(state, p.right, yy, 17, c, { align: 'right', font: 'bold' });
                 });
             }
-            U.label(cv, 'Только чтение · сброс ТО недоступен', p.x, y + chh - 16, MBLUE, 9, 'left', 0.7);
+            U.label(cv, 'Только чтение · сброс ТО недоступен', p.x, p.bottom, MBLUE, 11, 'left', 0.7);
         }
 
         /* ================= ДИНАМИКА ================= */
@@ -815,49 +816,49 @@ mgu.run({
 
             /* круг перегрузок */
             const gx = X0, gw = 360, gp = U.card(cv, gx, Y0, gw, h, { accent: 'M', r: 8 });
-            U.cardTitle(cv, gp.x, Y0 + 32, 'Перегрузки', { accent: 'M' });
+            U.cardTitle(cv, gp.x, Y0 + 34, 'Перегрузки', { accent: 'M', size: 15 });
             const gcx = gx + gw / 2, gcy = Y0 + 208, gr = 122;
             U.frictionCircle(cv, gcx, gcy, gr, gl, gt, gTrail, { max: 1.5 });
-            cv.text(U.formatNumber(gl, 2), gp.x, Y0 + h - 62, 30, IVORY, { font: 'num' });
-            cv.text('g разгон / торможение', gp.x, Y0 + h - 42, 11, T.dim);
-            cv.text(U.formatNumber(gt, 2), gp.right, Y0 + h - 62, 30, IVORY, { font: 'num', align: 'right' });
-            cv.text('g боковая', gp.right, Y0 + h - 42, 11, T.dim, { align: 'right' });
-            U.label(cv, 'След · 60 точек', gcx, Y0 + h - 14, T.dim, 9, 'center', 1);
+            cv.text(U.formatNumber(gl, 2), gp.x, Y0 + h - 66, 34, IVORY, { font: 'num' });
+            cv.text('g разгон / торможение', gp.x, Y0 + h - 44, 13, T.dim);
+            cv.text(U.formatNumber(gt, 2), gp.right, Y0 + h - 66, 34, IVORY, { font: 'num', align: 'right' });
+            cv.text('g боковая', gp.right, Y0 + h - 44, 13, T.dim, { align: 'right' });
+            U.label(cv, 'След · 60 точек', gcx, Y0 + h - 14, T.dim, 11, 'center', 0.8);
 
             /* скорость и двигатель */
             const cx = X0 + gw + GAP, cw = 420, cp = U.card(cv, cx, Y0, cw, h, { accent: 'M', r: 8 });
-            U.cardTitle(cv, cp.x, Y0 + 32, 'Динамика', { accent: 'M' });
+            U.cardTitle(cv, cp.x, Y0 + 34, 'Динамика', { accent: 'M', size: 15 });
             const sp = val('speed', 5000);
             const sv = sp == null ? null : U1.speed(sp);
             const sw = cv.text(U.formatNumber(sv, 0), cp.x, Y0 + 132, 88, sv == null ? T.dim : IVORY, { font: 'num' });
-            cv.text(U1.speedU, cp.x + sw + 8, Y0 + 132, 18, T.dim, { font: 'bold' });
+            cv.text(U1.speedU, cp.x + sw + 8, Y0 + 132, 20, T.dim, { font: 'bold' });
             cv.text(fitLine(cv, val('gear', 10000) || '—', 84, 150, 'bold'), cp.right, Y0 + 132, 84, IVORY, { font: 'bold', align: 'right' });
             const rpm = val('rpm', 4000);
-            cv.text('Обороты', cp.x, Y0 + 166, 13, T.dim);
-            cv.text(U.formatNumber(rpm, 0) + ' об/мин', cp.right, Y0 + 166, 15, IVORY, { font: 'bold', align: 'right' });
+            cv.text('Обороты', cp.x, Y0 + 168, 16, T.dim);
+            cv.text(U.formatNumber(rpm, 0) + ' об/мин', cp.right, Y0 + 168, 18, IVORY, { font: 'bold', align: 'right' });
             U.hbar(cv, cp.x, Y0 + 176, cp.w, 7, rpm, 0, 8000, MBLUE, { redFrom: 6500 });
             cv.line(cp.x, Y0 + 208, cp.right, Y0 + 208, 1, withAlpha(T.panelEdge, 0.8));
             const tq = val('torque', 5000), pw = val('powerPct', 5000), ped = val('pedal', 5000);
             const imp = settings.get('units') === 'imperial';
-            cv.text('Момент', cp.x, Y0 + 240, 15, IVORY);
-            cv.text(tq == null ? '— Н·м' : U.formatNumber(imp ? tq * 0.737562 : tq, 0) + (imp ? ' lb-ft' : ' Н·м'), cp.right, Y0 + 240, 19, IVORY, { font: 'bold', align: 'right' });
+            cv.text('Момент', cp.x, Y0 + 240, 17, IVORY);
+            cv.text(tq == null ? '— Н·м' : U.formatNumber(imp ? tq * 0.737562 : tq, 0) + (imp ? ' lb-ft' : ' Н·м'), cp.right, Y0 + 240, 22, IVORY, { font: 'bold', align: 'right' });
             U.hbar(cv, cp.x, Y0 + 250, cp.w, 5, tq, 0, 700, AMBER);
-            cv.text('Мощность (спорт)', cp.x, Y0 + 288, 15, IVORY);
-            cv.text(pw == null ? '— %' : U.formatNumber(pw, 0) + ' %', cp.right, Y0 + 288, 19, IVORY, { font: 'bold', align: 'right' });
+            cv.text('Мощность (спорт)', cp.x, Y0 + 288, 17, IVORY);
+            cv.text(pw == null ? '— %' : U.formatNumber(pw, 0) + ' %', cp.right, Y0 + 288, 22, IVORY, { font: 'bold', align: 'right' });
             U.hbar(cv, cp.x, Y0 + 298, cp.w, 5, pw, 0, 100, MBLUE);
-            cv.text('Педаль газа', cp.x, Y0 + 336, 15, IVORY);
-            cv.text(ped == null ? '— %' : U.formatNumber(ped, 0) + ' %', cp.right, Y0 + 336, 19, IVORY, { font: 'bold', align: 'right' });
+            cv.text('Педаль газа', cp.x, Y0 + 336, 17, IVORY);
+            cv.text(ped == null ? '— %' : U.formatNumber(ped, 0) + ' %', cp.right, Y0 + 336, 22, IVORY, { font: 'bold', align: 'right' });
             U.hbar(cv, cp.x, Y0 + 346, cp.w, 5, ped, 0, 100, MBLUE);
             cv.line(cp.x, Y0 + 374, cp.right, Y0 + 374, 1, withAlpha(T.panelEdge, 0.8));
-            cv.text('Двигатель: ' + engineText(val('engineState', 8000)).toLowerCase() + ' · Передача ' + (val('gear', 10000) || '—'), cp.x, Y0 + 402, 14, T.dim);
-            cv.text('Только чтение сигналов авто', cp.x, Y0 + h - 16, 12, T.dim);
+            cv.text('Двигатель: ' + engineText(val('engineState', 8000)).toLowerCase() + ' · Передача ' + (val('gear', 10000) || '—'), cp.x, Y0 + 404, 16, T.dim);
+            cv.text('Только чтение сигналов авто', cp.x, Y0 + h - 14, 13, T.dim);
 
             /* телеметрия */
             const rx = cx + cw + GAP, rw = W - X0 - rx, rp = U.card(cv, rx, Y0, rw, h, { accent: 'M', r: 8 });
-            U.cardTitle(cv, rp.x, Y0 + 32, 'Телеметрия', { accent: 'M' });
+            U.cardTitle(cv, rp.x, Y0 + 34, 'Телеметрия', { accent: 'M', size: 15 });
             const chW = 390, chX = rp.x, chY = Y0 + 62, chH = 204;
-            cv.text('Ускорения', chX, chY, 12, T.dim, { font: 'bold', spacing: 0.3 });
-            cv.text('вперёд / вбок · g', chX + chW, chY, 11, T.dim, { align: 'right' });
+            cv.text('Ускорения', chX, chY, 14, T.dim, { font: 'bold', spacing: 0.3 });
+            cv.text('вперёд / вбок · g', chX + chW, chY, 13, T.dim, { align: 'right' });
             U.multiChart(cv, chX, chY + 10, chW, chH - 10, [
                 { hist: hist('gLong'), color: AMBER, min: -1.2, max: 1.2, fillA: 0.08, width: 2.2 },
                 { hist: hist('gLat'), color: MINT, min: -1.2, max: 1.2, fill: false, width: 2.2 },
@@ -871,9 +872,9 @@ mgu.run({
             ];
             readouts.forEach((r, i) => {
                 const yy = chY + i * 52;
-                cv.text(r.label, ox, yy + 2, 12, T.dim, { font: 'bold', spacing: 0.3 });
-                const vw = cv.text(U.formatNumber(r.value, r.d), ox, yy + 32, 28, r.value == null ? T.dim : r.color, { font: 'num' });
-                cv.text(r.unit, ox + vw + 6, yy + 32, 12, T.dim);
+                cv.text(r.label, ox, yy + 2, 14, T.dim, { font: 'bold', spacing: 0.3 });
+                const vw = cv.text(U.formatNumber(r.value, r.d), ox, yy + 34, 31, r.value == null ? T.dim : r.color, { font: 'num' });
+                cv.text(r.unit, ox + vw + 6, yy + 34, 14, T.dim);
             });
             const maxOf = (arr, fn) => { let m = null; (arr || []).forEach((p) => { if (p && U.isNum(p.v)) { const v = fn(p.v); if (m == null || v > m) m = v; } }); return m; };
             const brakePeak = maxOf(hist('gLong'), (v) => -v);
@@ -888,11 +889,11 @@ mgu.run({
                 const px = rp.x + i * (pkW + 14), py = Y0 + 318;
                 cv.roundRect(px, py, pkW, 92, 4, withAlpha(T.track, 0.55));
                 cv.strokeRoundRect(px, py, pkW, 92, 4, 1, withAlpha(T.panelEdge, 0.9));
-                U.label(cv, pk.label, px + 14, py + 24, T.dim, 10, 'left', 0.8);
-                const vw = cv.text(U.formatNumber(pk.value, 2), px + 14, py + 66, 34, pk.value == null ? T.dim : pk.color, { font: 'num' });
-                cv.text(pk.unit, px + 14 + vw + 5, py + 66, 14, T.dim);
+                U.label(cv, pk.label, px + 14, py + 26, T.dim, 11, 'left', 0.7);
+                const vw = cv.text(U.formatNumber(pk.value, 2), px + 14, py + 70, 37, pk.value == null ? T.dim : pk.color, { font: 'num' });
+                cv.text(pk.unit, px + 14 + vw + 5, py + 70, 15, T.dim);
             });
-            cv.text('Пики — за последние 5 минут по данным датчика ускорений.', rp.x, Y0 + h - 16, 12, T.dim);
+            cv.text('Пики — за последние 5 минут по данным датчика ускорений.', rp.x, Y0 + h - 14, 13, T.dim);
         }
 
         /* ---------- кадр ---------- */
