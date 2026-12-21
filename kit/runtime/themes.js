@@ -41,6 +41,14 @@ const THEMES = {
         glow: '#ff9d0050', stripes: ['#ff9d00'], oil: '#ff9d00', bar: '#ff9d00', sel: '#ff9d00', marker: '#ffe2b0', ramp: ['#8a4b00', '#ff9d00', '#ffd27a'],
         hotRamp: ['#8a4b00', '#ff9d00', '#ff9d00', '#ff6a1f', '#ff3b1f'],
     },
+    pulse: {
+        name: 'Pulse M',
+        bg: '#020304', panelTop: '#15181D', panelBottom: '#0B0D10', panelEdge: '#262B33',
+        tab: '#F4F7FB', track: '#1A1F27', tick: '#5A6572', text: '#F4F7FB', dim: '#8A96A3',
+        accent: '#7FB8FF', accent2: '#E7222E', ok: '#7FB8FF', warn: '#FFB020', crit: '#FF2B36', cold: '#7FB8FF',
+        glow: '#7FB8FF30', stripes: ['#7FB8FF', '#2E6DE0', '#E7222E'], oil: '#FFB020', bar: '#D7001A', hang: '#FF2B36', sel: '#7FB8FF', selText: '#FFFFFF', marker: '#FFFFFF',
+        ramp: ['#16588E', '#2E6DE0', '#7FB8FF'], hotRamp: ['#1F5FD0', '#3D9BFF', '#3D9BFF', '#C04CDC', '#E7222E'],
+    },
 };
 
 function theme(id) { return THEMES[id] || THEMES.m_tricolour; }

@@ -106,6 +106,14 @@ if (glyph === 'gauge') {
     c.convex([[96, 56], [74, 64], [78, 78], [94, 74]], A);
     c.convex([[70, 82], [64, 94], [76, 94]], '#000000');     // nose
     for (let i = 0; i < 4; i++) c.fillRect(52 + i * 11, 104, 3, 16, '#000000');   // teeth
+} else if (glyph === 'pulse') {
+    // Pulse Diagnostics: an open gauge ring with an ECG trace through it and an amber beat
+    c.arc(70, 70, 42, 50, 62, 318, W, { round: true });
+    c.polyline([[20, 76], [46, 76], [55, 88], [65, 46], [78, 100], [87, 76], [120, 76]], 6, W);
+    c.polyline([[65, 46], [78, 100]], 7, '#F3B562');
+    c.circle(120, 76, 8, '#F3B562');
+    c.circle(120, 76, 3.5, W);
+    for (const a of [-120, -80, 80, 120]) { const [x0, y0] = pt(70, 70, 39, a), [x1, y1] = pt(70, 70, 45, a); c.line(x0, y0, x1, y1, 3, W); }
 } else if (glyph === 'ambient') {
     // a door panel's light line in three colours, and the glow under it
     c.strokeRoundRect(14, 30, 112, 80, 16, 6, W);

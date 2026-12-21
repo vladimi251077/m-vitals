@@ -1,11 +1,12 @@
-# Installing M Vitals and BMW-MGU through MGU Store
+# Installing M Vitals, Pulse Diagnostics and BMW-MGU through MGU Store
 
 This repository is a source for [MGU Store](https://github.com/robertnisipeanu/mgu-store):
-an app store for BMW iDrive 7 / iDrive 8 head units.
+an app store for BMW iDrive 7 / iDrive 8 head units. The `apps/*` catalog source publishes:
 
 | id | kind | what |
 |---|---|---|
 | `car_vitals` | app | M Vitals 2.28.8 |
+| `diag_hub` | app | Pulse Диагностика 1.0.0 — диагностика в стиле BMW M, только чтение, русский интерфейс |
 | `bmw_mgu` | app | BMW-MGU 0.1.2, instruments, temperature history and manual DME fault reading |
 | `bmw_mgu_redline` | app | BMW-MGU Redline 0.1.0, rev counter, shift cues and shift history on the central display |
 | `bmw_mgu_live_data` | app | BMW-MGU Live Data 0.1.0, configurable instruments and trip history |
@@ -30,6 +31,8 @@ This is the simplest way: the Store builds the app from source on the head unit.
 4. Choose **M Vitals**, **BMW-MGU**, **BMW-MGU Redline** or **BMW-MGU Live Data** and select
    **Install**. The Store resolves missing dependencies first. Select the BMW-MGU app's own
    **Uninstall** action to remove it. The renderer and controller gate are shared.
+
+**Pulse Диагностика** (`diag_hub`) is installed the same way from the Branch source. It is a read-only Russian-language diagnostic console (fault scan of all units, live sensors, 12 V battery, thermals, tyres on a top-view car, service items and g-force telemetry). It has no write, reset or clear path; the static read-only audit and bench test run with `python kit/tools/audit_diag_hub.py` and `node kit/tools/test_diag_hub.js`. See [apps/diag_hub/README.md](apps/diag_hub/README.md) and [docs/SECURITY_AUDIT.md](docs/SECURITY_AUDIT.md). An offline package check is `python kit/tools/build.py --preview-only diag_hub`.
 
 The **BMW-MGU Навигация (демо)** entry works the same way. It uses a fictional map,
 does not require network access, and leaves BMW navigation untouched. See the
@@ -77,10 +80,10 @@ that need a restart are shown as restart-pending.
 
 ## 2. Catalog / USB / HTTPS
 
-The existing catalog publishing script builds M Vitals from `apps/*`. The BMW-MGU
+The existing catalog publishing script builds M Vitals and Pulse Диагностика from `apps/*`. The BMW-MGU
 entries use the GitHub Branch source described above.
 
-For M Vitals, build the Store's **catalog** layout:
+For the `apps/*` catalog, build the Store's **catalog** layout:
 
 ```sh
 python3 kit/tools/store_publish.py publish --out dist/store
@@ -92,6 +95,8 @@ The folder `dist/store/` then contains:
 catalog.json
 car_vitals@2.28.8.tgz
 car_vitals.png
+diag_hub@1.0.0.tgz
+diag_hub.png
 idrive7-renderd@2.1.19.tgz
 mgu-inputgate@1.2.2.tgz
 ```
@@ -113,14 +118,14 @@ Use the folder in one of these ways:
   `catalog.json` in **Sources → Add source**. With the default relative artifact URLs the
   catalog and the packages must be in the same folder.
 - **GitHub `catalog` release:** create a release tagged `catalog` and attach `catalog.json`,
-  the `.tgz` files and `car_vitals.png` as assets. A GitHub source added on **Releases**
+  the `.tgz` files and the app icons (`car_vitals.png`, `diag_hub.png`) as assets. A GitHub source added on **Releases**
   reads that release. (If the repository has releases and you add it on **Releases**, the
   Store uses the catalog layout; add it on **Branch** to use the repo tree above.)
 - **Another HTTPS base:** if the artifacts live elsewhere, pass
   `--base-url https://example.org/mgu/m-vitals/` to `store_publish.py`.
 
-The Store still needs its own tools and sources; `dist/store` only adds M Vitals, the
-renderer and the controller gate. `mgu-deploy` is resolved from the built-in MGU Store
+The Store still needs its own tools and sources; `dist/store` adds M Vitals, Pulse Диагностика,
+the renderer and the controller gate. `mgu-deploy` is resolved from the built-in MGU Store
 source as a requirement of `idrive7-renderd`.
 
 ## Checks
@@ -158,9 +163,9 @@ packages are built with `--no-sdk`.
 
 ## Versioning and metadata
 
-- Bump `version` in `apps/car_vitals/app.json` before publishing changed app files, and in
-  the tool's `component.json` before publishing changed tool files.
-- `mguHmi: ["ID7", "ID8"]` is on all three components.
+- Bump `version` in `apps/car_vitals/app.json` or `apps/diag_hub/app.json` before publishing
+  changed app files, and in the tool's `component.json` before publishing changed tool files.
+- `mguHmi: ["ID7", "ID8"]` is on all catalog components.
 - `idrive7-renderd` declares `mguProvides: "renderer"` in `component.json` and `provides` in
   `mgu-repo.json`; `mgu-inputgate` declares `needs: ["renderer"]` (and `mguNeeds` in the
   catalog).
