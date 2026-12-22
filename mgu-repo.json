@@ -46,6 +46,22 @@
       "optional": false,
       "uninstallable": true,
       "mguHmi": ["ID7", "ID8"]
+    },
+    {
+      "id": "parking-cam",
+      "path": "kit/parking-cam",
+      "version": "0.1.0",
+      "title": "Parking Cam",
+      "description": "The car's camera in the instrument cluster while its own parking / 360 view is open (iDrive 7): it joins the camera unit's stream as a second receiver, so the car's parking view is untouched, asks Waze on cluster to give up the cluster map while the camera shows (the HUD map stays) and puts it back afterwards. Needs Turn View (its mgu-camcluster and hmictl), Cluster renderer and Waze on cluster.",
+      "texts": {
+        "ru": {
+          "title": "Parking Cam — камера на приборке",
+          "description": "Камера автомобиля на приборной панели, пока открыт штатный парковочный/360-вид: инструмент подключается вторым получателем к потоку камеры (штатный вид не трогается) и на время показывает камеру вместо карты Waze на приборке. Карта Waze на HUD остаётся. Нужны Turn View (mgu-camcluster/hmictl), Cluster renderer и Waze on cluster."
+        }
+      },
+      "optional": true,
+      "uninstallable": true,
+      "mguHmi": ["ID7"]
     }
   ],
   "components": [

@@ -1,0 +1,15 @@
+[Unit]
+Description=Parking camera in the instrument cluster while the car's parking view is open
+After=vsomeipd.service cluster-render.socket waze-on-cluster.service iteriodev-turnview.service
+Wants=cluster-render.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/node /var/opt/parking-cam/current/parking-cam.js run
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

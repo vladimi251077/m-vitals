@@ -16,9 +16,12 @@ an app store for BMW iDrive 7 / iDrive 8 head units. The `apps/*` catalog source
 | `bmw_mgu_winter_health` | app | BMW-MGU Winter / Health 0.1.0, temperatures, charge and tyre display |
 | `idrive7-renderd` | tool | GPU renderer (community `mgu-renderd`), `mguProvides: renderer` |
 | `mgu-inputgate` | tool | controller gate, `needs: renderer` |
+| `parking-cam` | tool | Parking Cam 0.1.0, the car's camera in the instrument cluster while its parking / 360 view is open (iDrive 7; needs Turn View, Cluster renderer and Waze on cluster) |
 
 `car_vitals` requires `idrive7-renderd >= 2.1.18` and `mgu-inputgate >= 1.1.0`.
 `idrive7-renderd` requires `mgu-deploy >= 0.6.1`, which comes from the Store's built-in source.
+`parking-cam` requires `iteriodev-turnview >= 0.11.1` (source `IterioDev/car-apps`, channel **Tags**),
+`cluster-render >= 0.5.10` (source `robertnisipeanu/idrive-apps`) and `mgu-deploy >= 0.7.5`.
 
 ## 1. GitHub source (repo tree)
 
@@ -99,6 +102,7 @@ diag_hub@1.3.4.tgz
 diag_hub.png
 idrive7-renderd@2.1.19.tgz
 mgu-inputgate@1.2.2.tgz
+parking-cam@0.1.0.tgz
 ```
 
 - The app is built with `kit/tools/build.py --no-sdk`. The package contains no
