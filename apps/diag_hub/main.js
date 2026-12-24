@@ -235,7 +235,9 @@ mgu.run({
             const livePage = livePollPage(), onWidget = widgetShown();
             if (fbBusy || panicked || (!livePage && !onWidget) || demoActive || settings.get('demo') === 'on') return;
             const need = (id, ms) => !teleFresh(id, ms || 7000) && !fbFresh(id, ms || 7000);
-            const needRpm = livePage && (need('rpm', 4000) || need('speed', 4000) || need('engineState', 8000));
+            // rpm is also read for the widget when it is on the home screen: hp = torque * rpm / 9549
+            // needs fresh revs even when the app page is closed and SOME/IP rpm is not coming
+            const needRpm = (livePage || onWidget) && (need('rpm', 4000) || (livePage && (need('speed', 4000) || need('engineState', 8000))));
             const needCoolant = need('coolant', 10000), needOil = need('oil', 10000);
             const needPedal = livePage && need('pedal', 8000), needBoost = livePage && need('boost', 8000);
             const needBattery = Date.now() >= socOffUntil && need('batteryPct', FB_NEED_MS), needGearbox = need('gearbox', FB_NEED_MS);
@@ -258,8 +260,10 @@ mgu.run({
                         fbPut('rpm', rpm);
                         if (!telemetry.fresh('engineState', 8000)) fbPut('engineState', rpm > 300 ? 'running' : 'off');
                     }
-                    u = await obd(0x0D); b = obdData(u, 0x0D);
-                    if (b && b.length >= 1) fbPut('speed', b[0]);
+                    if (livePage) {
+                        u = await obd(0x0D); b = obdData(u, 0x0D);
+                        if (b && b.length >= 1) fbPut('speed', b[0]);
+                    }
                 }
                 if (needCoolant) { const b = obdData(await obd(0x05), 0x05); if (b && b.length >= 1) fbPut('coolant', b[0] - 40); }
                 if (needOil) { const b = obdData(await obd(0x5C), 0x5C); if (b && b.length >= 1) fbPut('oil', b[0] - 40); }
@@ -964,25 +968,18 @@ mgu.run({
         const wcan = {}, wtext = {}, wlast = {};
         function widgetData() {
             refreshDemo();
-            syncView();
             const U1 = units();
-            let faults;
-            if (scanner.scan) {
-                const c = view.counts;
-                faults = { hasScan: true, total: c.total, active: c.active, pending: c.pending, stored: c.stored, history: c.history, demo: !!scanner.scan.demo };
-            } else if (demoActive) {
-                const map = new Map(DEMO.scan().ecus.map((e) => [e.addr, { ok: true, nrc: null, dtcs: e.dtcs }]));
-                const c = M.collectFaults(map).counts;
-                faults = { hasScan: true, total: c.total, active: c.active, pending: c.pending, stored: c.stored, history: c.history, demo: true };
-            } else {
-                faults = { hasScan: false, total: 0, active: 0, pending: 0, stored: 0, history: 0, demo: false };
-            }
+            // Power: the same estimate as drawLive (kW = N·m * rpm / 9549), shown in metric hp (PS);
+            // torque and hp stay metric whatever the °C/°F units setting is.
+            const torque = val('torque', 5000), rpm = val('rpm', 5000);
+            const powerKw = U.isNum(torque) && U.isNum(rpm) ? torque * rpm / 9549 : null;
             return {
                 coolant: val('coolant', 15000), oil: val('oil', 15000), gearbox: val('gearbox', FB_SHOW_MS), batteryPct: val('batteryPct', FB_SHOW_MS),
-                faults,
+                torqueNm: U.isNum(torque) ? torque : null,
+                powerHp: powerKw == null ? null : powerKw * 1.35962,
                 temp: U1.temp, tempU: U1.tempU,
                 tempLetter: settings.get('units') === 'imperial' ? 'F' : 'C',
-                demo: demoActive || faults.demo,
+                demo: demoActive,
             };
         }
         function widgetCells(inst, data) {

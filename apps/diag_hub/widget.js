@@ -2,17 +2,18 @@
 /**
  * widget.js - home-screen widget for Pulse Diagnostics.
  *
- * Big and small widget (384x256 logical, drawn at twice the pixels): a full-bleed opaque panel with
- *   - engine coolant temperature
- *   - engine oil temperature
- *   - gearbox oil temperature
- *   - fault count (from the last read-only scan)
- *   - 12 V battery charge
+ * Big and small widget (384x256 logical, drawn at twice the pixels): a full-bleed opaque black
+ * BMW M panel of six large tiles (3 x 2) that fill the picture, with just a slim M tri-colour
+ * accent strip on top (and a small ДЕМО badge in demo mode; no brand heading):
+ *   top row:    Л.С. (power, hp) | Н/М (torque, N·m) | ЗАРЯД АКБ 12 В
+ *   bottom row: ОЖ               | МАСЛО ДВС          | МАСЛО АКПП
  * The picture goes into BMW BasicWidget's picture cells (BackgroundImage_Big / BackgroundImage_Small,
  * a plain LT_Label_WidgetBackground child with no shadow_content mask), so the HMI draws it without
  * the Drive Recorder vignette; both sizes get the same panel picture.
- * Two palettes: "light" (default; light silver panel, dark text, M accents) and "dark"
- * (graphite Pulse M panel).
+ * Theme "m" (the only one, and the default for empty/unknown values): pure black background, dark
+ * graphite cards with hairline frames, M tri-colour stripes and bright white values. The temperature
+ * digits, accent bars and gauges follow a continuous blue -> silver-white -> amber -> red ramp keyed
+ * on the real coolant/oil temperature in °C (tempColor), so they stay correct in imperial units too.
  *
  * Pure drawing: no vehicle access, no network; the caller supplies the numbers.
  */
@@ -21,55 +22,77 @@ const { withAlpha } = require('./kit/canvas');
 const isNum = (x) => typeof x === 'number' && isFinite(x);
 
 const PALETTES = {
-    light: {
-        bg: [[0, '#F2F6FC'], [0.52, '#E2EBF6'], [1, '#D0DDEE']],
-        scan: withAlpha('#4F79B0', 0.045),
-        card: [[0, '#FFFFFF'], [0.55, '#F8FBFF'], [1, '#E7F0FA']],
-        edge: withAlpha('#6B84A6', 0.62),
-        topLine: withAlpha('#FFFFFF', 0.95),
-        text: '#0B1626',
-        label: '#3B4D64',
-        muted: '#566A84',
-        track: '#C3D1E1',
-        redZone: withAlpha('#E7222E', 0.38),
-        blue: '#1E6BE0',
-        amber: '#B96B00',
-        coral: '#D51E2B',
-        stripes: ['#2F8CFF', '#1F5FE0', '#E7222E'],
-    },
-    dark: {
-        bg: [[0, '#0C192C'], [0.52, '#0A1526'], [1, '#050A14']],
-        scan: withAlpha('#7FB8FF', 0.025),
-        card: [[0, '#2C3F58'], [0.52, '#203048'], [1, '#172435']],
-        edge: withAlpha('#A9C6EE', 0.72),
-        topLine: withAlpha('#FFFFFF', 0.16),
+    m: {
+        bg: '#050506',
+        card: [[0, '#191D24'], [0.55, '#101319'], [1, '#0A0C10']],
+        edge: withAlpha('#FFFFFF', 0.17),
+        topLine: withAlpha('#FFFFFF', 0.09),
         text: '#FFFFFF',
-        label: '#DDE9F9',
-        muted: '#BDD0E8',
-        track: '#3D5068',
-        redZone: withAlpha('#FF4252', 0.62),
-        blue: '#7ABBFF',
-        amber: '#FFC12E',
-        coral: '#FF3D4A',
-        stripes: ['#7FB8FF', '#2E6DE0', '#E7222E'],
+        label: '#D2DAE5',
+        muted: '#8E98A6',
+        track: '#232830',
+        redZone: withAlpha('#FF2D3A', 0.32),
+        blue: '#3BA9FF',
+        amber: '#FFB02E',
+        coral: '#FF3B45',
+        power: '#3BA9FF',
+        torque: '#5B86FF',
+        demo: '#FFB02E',
+        demoBg: withAlpha('#FFB02E', 0.13),
+        stripes: ['#3BA9FF', '#1D4ED8', '#FF2D3A'],
     },
 };
-let P = PALETTES.light;
+let P = PALETTES.m;
 
+/* ---------- smooth temperature colours ----------
+ * Control points [°C, colour] per sensor, covering its realistic range: bright M blue cold,
+ * cool silver -> neutral white in the normal band, amber past it and bright M red from the red
+ * zone (coolant > 115 °C, engine oil > 135 °C, gearbox oil > 120 °C) to the top of the scale.
+ * Colours between two control points are interpolated linearly in RGB; outside the range the end
+ * colour is held. Nothing jumps: the ramp is continuous over the whole scale.
+ */
+const TEMP_STOPS = {
+    coolant: [[40, '#38A6FF'], [54, '#7DC7FF'], [66, '#D9E7F8'], [74, '#F4F7FB'], [104, '#F4F7FB'],
+        [109, '#FFB02E'], [115, '#FF2D3A'], [130, '#FF2D3A']],
+    oil: [[50, '#38A6FF'], [60, '#7DC7FF'], [70, '#D9E7F8'], [78, '#F4F7FB'], [118, '#F4F7FB'],
+        [126, '#FFB02E'], [135, '#FF2D3A'], [150, '#FF2D3A']],
+    gearbox: [[30, '#38A6FF'], [40, '#7DC7FF'], [50, '#D9E7F8'], [58, '#F4F7FB'], [102, '#F4F7FB'],
+        [110, '#FFB02E'], [120, '#FF2D3A'], [140, '#FF2D3A']],
+};
+function hexRgb(s) {
+    const v = String(s).replace('#', '');
+    return [parseInt(v.slice(0, 2), 16), parseInt(v.slice(2, 4), 16), parseInt(v.slice(4, 6), 16)];
+}
+function hex2(n) {
+    const s = Math.max(0, Math.min(255, Math.round(n))).toString(16).toUpperCase();
+    return s.length < 2 ? '0' + s : s;
+}
+const TEMP_RGB = {};
+Object.keys(TEMP_STOPS).forEach((k) => { TEMP_RGB[k] = TEMP_STOPS[k].map((s) => [s[0], hexRgb(s[1])]); });
+
+/**
+ * Continuous colour for a temperature: v is the real value in °C, kind is 'coolant' | 'oil' |
+ * 'gearbox'. Returns an opaque '#RRGGBB' string, or the muted grey for no data / unknown kind.
+ */
 function tempColor(v, kind) {
-    if (!isNum(v)) return P.muted;
-    if (kind === 'coolant') return v > 115 ? P.coral : v > 105 ? P.amber : P.blue;
-    if (kind === 'oil') return v > 135 ? P.coral : v > 120 ? P.amber : v < 60 ? P.blue : P.amber;
-    if (kind === 'gearbox') return v > 120 ? P.coral : v > 105 ? P.amber : P.blue;
-    return P.muted;
+    const st = TEMP_RGB[kind];
+    if (!isNum(v) || !st) return P.muted;
+    let a, b;
+    if (v <= st[0][0]) { a = st[0]; b = st[0]; }
+    else if (v >= st[st.length - 1][0]) { a = st[st.length - 1]; b = a; }
+    else {
+        a = st[0]; b = st[st.length - 1];
+        for (let i = 1; i < st.length; i++) {
+            if (v <= st[i][0]) { a = st[i - 1]; b = st[i]; break; }
+        }
+    }
+    const t = b[0] === a[0] ? 0 : (v - a[0]) / (b[0] - a[0]);
+    const c0 = a[1], c1 = b[1];
+    return '#' + hex2(c0[0] + (c1[0] - c0[0]) * t) + hex2(c0[1] + (c1[1] - c0[1]) * t) + hex2(c0[2] + (c1[2] - c0[2]) * t);
 }
-function tempValueColor(v, kind) {
-    if (!isNum(v)) return P.muted;
-    if (kind === 'coolant') return v > 115 ? P.coral : v > 105 ? P.amber : v < 55 ? P.blue : P.text;
-    if (kind === 'oil') return v > 135 ? P.coral : v > 120 ? P.amber : v < 60 ? P.blue : P.amber;
-    if (kind === 'gearbox') return v > 120 ? P.coral : v > 105 ? P.amber : v < 40 ? P.blue : P.text;
-    return P.muted;
-}
+/** Digits use the same smooth ramp as the accent bar and gauge. */
+function tempValueColor(v, kind) { return tempColor(v, kind); }
+
 function batteryColor(v) { return !isNum(v) ? P.muted : v < 35 ? P.coral : v < 50 ? P.amber : P.blue; }
 function batteryValueColor(v) { return !isNum(v) ? P.muted : v < 35 ? P.coral : v < 50 ? P.amber : P.text; }
 
@@ -83,13 +106,14 @@ function fitSize(cv, s, size, width, font, spacing) {
 function safeBox(w, h, safe) {
     const s = Array.isArray(safe) && safe.length === 4 ? safe
         : Array.isArray(safe) && safe.length === 2 ? [safe[0], safe[1], safe[0], safe[1]]
-            : [0.09, 0.10, 0.09, 0.10];
-    // Keep further from the edges than the old 10%/16% box: the HMI fades the top most and can
-    // reach deeper on some cars (eDrive uses 15% sides, 21% top, 19% bottom for Medium).
-    const x0 = Math.round(w * (s[0] + 0.045));
-    const x1 = w - Math.round(w * (s[2] + 0.045));
-    const y0 = Math.round(h * (s[1] + 0.095));
-    const y1 = h - Math.round(h * (s[3] + 0.055));
+            : [0.025, 0.03, 0.025, 0.03];
+    // The M layout fills the picture: only modest margins (2.5% sides, 3% top/bottom = 10 x 8 logical
+    // px on 384x256) so the six tiles reach the edges without touching them. BasicWidget draws the
+    // picture through LT_Label_WidgetBackground with no mask, so no extra inset is needed.
+    const x0 = Math.round(w * s[0]);
+    const x1 = w - Math.round(w * s[2]);
+    const y0 = Math.round(h * s[1]);
+    const y1 = h - Math.round(h * s[3]);
     return { x0, x1, y0, y1, w: x1 - x0, h: y1 - y0 };
 }
 
@@ -100,21 +124,13 @@ function stripes(cv, x, y, scale) {
     });
 }
 
-function card(cv, x, y, w, h, color) {
-    cv.card(x, y, w, h, 7, P.card);
-    // top glass highlight + crisp edge
-    cv.fillRect(x + 8, y + 1.2, w - 16, 1, P.topLine);
-    cv.strokeRoundRect(x, y, w, h, 7, 1.2, P.edge);
-    if (color) cv.roundRect(x + 11, y + 8, 22, 3, 1.5, color);
-}
-
 // custom bar (the app's U.hbar uses the darker large-screen track)
 function bar(cv, x, y, w, h, value, min, max, color, redFrom) {
     const r = h / 2;
     cv.roundRect(x, y, w, h, r, P.track);
     if (redFrom != null) {
-        const r0 = Math.max(0, Math.min(1, (redFrom - min) / (max - min)));
-        cv.roundRect(x + w * r0, y, Math.max(h, w * (1 - r0)), h, r, P.redZone);
+        const f0 = Math.max(0, Math.min(1, (redFrom - min) / (max - min)));
+        cv.roundRect(x + w * f0, y, Math.max(h, w * (1 - f0)), h, r, P.redZone);
     }
     if (isNum(value)) {
         const f = Math.max(0, Math.min(1, (value - min) / (max - min)));
@@ -122,106 +138,81 @@ function bar(cv, x, y, w, h, value, min, max, color, redFrom) {
     }
 }
 
-function faultSub(f) {
-    if (!f || !f.hasScan) return 'нет скана';
-    if (!f.total) return 'ошибок нет';
-    if (f.active) return f.active + ' ' + (f.active === 1 ? 'активная' : 'активных');
-    if (f.pending) return f.pending + ' ' + (f.pending === 1 ? 'ожидает' : 'ожидают');
-    if (f.stored) return f.stored + ' в памяти';
-    if (f.history) return f.history + ' в истории';
-    return '';
+/** One widget tile: graphite card, hairline frame, coloured accent, label, big value, unit and bar. */
+function tile(cv, x, y, w, h, t) {
+    cv.card(x, y, w, h, 9, P.card);
+    cv.fillRect(x + 12, y + 1.2, w - 24, 1, P.topLine);
+    cv.strokeRoundRect(x, y, w, h, 9, 1.2, P.edge);
+    cv.roundRect(x + 12, y + 10, 28, 3.5, 1.75, t.accent);
+    const ls = fitSize(cv, t.label, 11.5, w - 24 - (t.note ? 26 : 0), 'bold', 0.8);
+    cv.text(t.label, x + 12, y + 28, ls, P.label, { font: 'bold', spacing: 0.8 });
+    if (t.note) cv.text(t.note, x + w - 12, y + 28, 9.2, P.muted, { font: 'bold', spacing: 0.5, align: 'right' });
+    const base = y + h - 27;
+    const vw = cv.text(t.num, x + 12, base, 42, t.valueColor, { font: 'num' });
+    cv.text(t.unit, x + 12 + vw + 5, base - 2, 14, P.muted, { font: 'bold' });
+    bar(cv, x + 12, y + h - 16, w - 24, 7, t.v, t.min, t.max, t.fill, t.redFrom);
 }
 
-function faultColor(f) {
-    if (!f || !f.hasScan) return P.muted;
-    if (f.active) return P.coral;
-    if (f.pending || f.stored) return P.amber;
-    return P.blue;
+function numText(v, conv) {
+    return isNum(v) ? String(Math.round(conv ? conv(v) : v)) : '--';
 }
 
 /**
  * Big widget picture. cv is a Canvas or ScaledCanvas; w/h are the logical size from app.json
- * (384x256). data = { coolant, oil, gearbox, batteryPct (raw units), faults, temp(v), tempU,
- * tempLetter, demo }. opts = { safe, theme: 'light' | 'dark' }. Values may be null when the car
- * has not sent them.
+ * (384x256). data = { coolant, oil, gearbox, batteryPct (raw units, temps in °C), powerHp, torqueNm,
+ * temp(v), tempU, tempLetter, demo }. opts = { safe, theme: 'm' }. Values may be null when the car
+ * has not sent them. Old saved theme names ('light' / 'dark') fall back to the black M theme.
  */
 function drawBig(cv, w, h, data, opts) {
     const o = opts || {};
     const d = data || {};
-    P = PALETTES[o.theme === 'dark' ? 'dark' : 'light'];
-    const box = safeBox(w, h, o.safe || [0.09, 0.10]);
+    P = PALETTES[o.theme] || PALETTES.m;
+    const box = safeBox(w, h, o.safe);
     const { x0, x1, y0, y1, w: iw, h: ih } = box;
 
-    // Full-bleed, opaque panel in BMW BasicWidget's picture cells (LT_Label_WidgetBackground, no
-    // mask / shadow_content), so no dark HMI vignette is drawn over it. Content still stays inside
-    // safe margins until this layout's cropping is checked on the car.
-    cv.gradientRect(0, 0, w, h, P.bg);
-    for (let yy = 0; yy < h; yy += 16) cv.fillRect(0, yy, w, 1, P.scan);
+    // Full-bleed, opaque black panel in BMW BasicWidget's picture cells (LT_Label_WidgetBackground,
+    // no mask / shadow_content), so no HMI vignette is drawn over it.
+    cv.fillRect(0, 0, w, h, P.bg);
 
-    // header: M stripes, PULSE, subtitle, demo badge
-    stripes(cv, x0 + 1, y0 + 2, 0.68);
-    const pw = cv.text('PULSE', x0 + 31, y0 + 15, 17, P.text, { font: 'bold', spacing: 1.2 });
-    const subX = x0 + 31 + pw + 10;
-    cv.text('ДИАГНОСТИКА', subX, y0 + 15, 8.8, P.muted, { font: 'bold', spacing: 0.9 });
-    if (d.demo) cv.text('ДЕМО', x1, y0 + 15, 8.8, P.amber, { font: 'bold', spacing: 0.9, align: 'right' });
-
-    // rows
-    const gap = 8, topY = y0 + 30;
-    const avail = y1 - topY;
-    const topH = Math.round(avail * 0.49);
-    const botY = topY + topH + gap;
-    const botH = y1 - botY;
-    const topW = Math.floor((iw - gap) / 2);
-    const botW = Math.floor((iw - 2 * gap) / 3);
-    const bx2 = x0 + topW + gap;
-    const tx = [x0, x0 + botW + gap, x0 + 2 * (botW + gap)];
-
-    /* ---- faults card ---- */
-    const f = d.faults || { hasScan: false };
-    const fc = faultColor(f);
-    card(cv, x0, topY, topW, topH, fc);
-    cv.text('ОШИБКИ', x0 + 11, topY + 24, 9.5, P.label, { font: 'bold', spacing: 0.8 });
-    const fTxt = f.hasScan ? String(f.total) : '--';
-    const fBase = topY + topH - 17;
-    const fw = cv.text(fTxt, x0 + 11, fBase, 32, f.hasScan ? (f.active ? P.coral : f.total ? P.text : P.blue) : P.muted, { font: 'num' });
-    cv.text('шт', x0 + 11 + fw + 4, fBase - 1, 10, P.muted, { font: 'bold' });
-    const sub = faultSub(f);
-    if (sub) {
-        const room = topW - 22 - fw - 18;
-        const sz = fitSize(cv, sub, 9.5, Math.max(28, room), 'bold', 0.2);
-        cv.text(sub, x0 + topW - 11, fBase - 2, sz, !f.hasScan ? P.muted : f.active ? P.coral : (f.pending || f.stored) ? P.amber : P.label, { font: 'bold', spacing: 0.2, align: 'right' });
+    // slim top accent: M tri-colour stripes on the left, small ДЕМО badge on the right (demo mode only)
+    stripes(cv, x0 + 2, y0 + 1.5, 0.82);
+    if (d.demo) {
+        const tw = cv.textWidth('ДЕМО', 8.2, { font: 'bold', spacing: 0.8 });
+        const bw = tw + 14, bh = 13, bx = x1 - bw, by = y0;
+        cv.roundRect(bx, by, bw, bh, 3.5, P.demoBg);
+        cv.strokeRoundRect(bx, by, bw, bh, 3.5, 1, withAlpha(P.demo, 0.72));
+        cv.text('ДЕМО', x1 - 7, y0 + 9.5, 8.2, P.demo, { font: 'bold', spacing: 0.8, align: 'right' });
     }
 
-    /* ---- battery card ---- */
+    // 3 x 2 grid of large tiles filling the rest of the picture
+    const gap = 8, rowTop = y0 + 18;
+    const tw = Math.floor((iw - 2 * gap) / 3);
+    const th = Math.floor((y1 - rowTop - gap) / 2);
+    const tx = [x0, x0 + tw + gap, x0 + 2 * (tw + gap)];
+    const ty = [rowTop, rowTop + th + gap];
+
+    const hp = isNum(d.powerHp) ? d.powerHp : null;
+    const nm = isNum(d.torqueNm) ? d.torqueNm : null;
     const batt = isNum(d.batteryPct) ? d.batteryPct : null;
     const bc = batteryColor(batt);
-    card(cv, bx2, topY, topW, topH, bc);
-    cv.text('ЗАРЯД АКБ', bx2 + 11, topY + 24, 9.5, P.label, { font: 'bold', spacing: 0.8 });
-    cv.text('12 В', bx2 + topW - 11, topY + 24, 8.8, P.muted, { font: 'bold', spacing: 0.5, align: 'right' });
-    const bTxt = batt == null ? '--' : String(Math.round(batt));
-    const bBase = topY + topH - 17;
-    const bw = cv.text(bTxt, bx2 + 11, bBase, 32, batteryValueColor(batt), { font: 'num' });
-    cv.text('%', bx2 + 11 + bw + 4, bBase - 1, 13, batt == null ? P.muted : P.text, { font: 'bold' });
-    bar(cv, bx2 + 11, topY + topH - 11, topW - 22, 5, batt, 0, 100, bc, null);
-
-    /* ---- temperature cards ---- */
+    // colour comes from the real value in °C (r.v); the digits use d.temp(r.v) for display
     const temps = [
         { label: 'ОЖ', v: d.coolant, kind: 'coolant', min: 40, max: 130, red: 115 },
         { label: 'МАСЛО ДВС', v: d.oil, kind: 'oil', min: 50, max: 150, red: 135 },
         { label: 'МАСЛО АКПП', v: d.gearbox, kind: 'gearbox', min: 30, max: 140, red: 120 },
     ];
-    temps.forEach((r, i) => {
-        const x = tx[i], y = botY, cw = botW;
-        const tc = tempColor(r.v, r.kind), vc = tempValueColor(r.v, r.kind);
-        card(cv, x, y, cw, botH, tc);
-        const ls = fitSize(cv, r.label, 9.5, cw - 20, 'bold', 0.45);
-        cv.text(r.label, x + 10, y + 23, ls, P.label, { font: 'bold', spacing: 0.45 });
-        const num = isNum(r.v) ? String(Math.round(d.temp(r.v))) : '--';
-        const vBase = y + botH - 17;
-        const vw = cv.text(num, x + 10, vBase, 24, vc, { font: 'num' });
-        cv.text(d.tempU || '°C', x + 10 + vw + 4, vBase - 1, 10.5, P.muted, { font: 'bold' });
-        bar(cv, x + 10, y + botH - 11, cw - 20, 5, r.v, r.min, r.max, tc, r.red);
+    const tiles = [
+        { label: 'Л.С.', v: hp, min: 0, max: 500, num: numText(hp), unit: 'л.с.', accent: hp == null ? P.muted : P.power, fill: hp == null ? P.muted : P.power, valueColor: hp == null ? P.muted : P.text },
+        { label: 'Н/М', v: nm, min: 0, max: 800, num: numText(nm), unit: 'Н·м', accent: nm == null ? P.muted : P.torque, fill: nm == null ? P.muted : P.torque, valueColor: nm == null ? P.muted : P.text },
+        { label: 'ЗАРЯД АКБ', note: '12 В', v: batt, min: 0, max: 100, num: numText(batt), unit: '%', accent: bc, fill: bc, valueColor: batteryValueColor(batt) },
+    ];
+    temps.forEach((r) => {
+        const tc = tempColor(r.v, r.kind);
+        tiles.push({ label: r.label, v: r.v, min: r.min, max: r.max, redFrom: r.red, num: numText(r.v, d.temp), unit: d.tempU || '°C', accent: tc, fill: tc, valueColor: tempValueColor(r.v, r.kind) });
+    });
+    tiles.forEach((t, i) => {
+        tile(cv, tx[i % 3], ty[Math.floor(i / 3)], tw, th, t);
     });
 }
 
-module.exports = { drawBig, tempColor, tempValueColor, batteryColor, batteryValueColor, safeBox, faultSub, fitSize, PALETTES };
+module.exports = { drawBig, tempColor, tempValueColor, batteryColor, batteryValueColor, safeBox, fitSize, PALETTES, TEMP_STOPS };

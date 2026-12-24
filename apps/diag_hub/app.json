@@ -95,14 +95,14 @@
     }
   },
   "startWidget": {
-    "comment": "Home-screen widget on BMW's LT_Table_BasicWidget layout (stock common/widget/generated/Spec_MainMenuWidgets.pbw, as G's Dash): BackgroundImage_Big and BackgroundImage_Small feed LT_Label_WidgetBackground, a full-widget picture with NO mask and no shadow_content pass. The Drive Recorder layout (LT_Table_OnlineApps_DriveRecorderWidget) draws BackgroundImage1 through LT_Label_WidgetBackgroundMask / shadow_content, the dark edge that no cell can switch off; that template is not used here. Both widget sizes draw a full-bleed opaque picture (384x256 logical at 2x pixels); the layout's text cells stay empty and the native background is off. Content stays inside safe margins until this layout's cropping is checked on the car.",
+    "comment": "Home-screen widget on BMW's LT_Table_BasicWidget layout (stock common/widget/generated/Spec_MainMenuWidgets.pbw, as G's Dash): BackgroundImage_Big and BackgroundImage_Small feed LT_Label_WidgetBackground, a full-widget picture with NO mask and no shadow_content pass. The Drive Recorder layout (LT_Table_OnlineApps_DriveRecorderWidget) draws BackgroundImage1 through LT_Label_WidgetBackgroundMask / shadow_content, the dark edge that no cell can switch off; that template is not used here. Both widget sizes draw the same full-bleed opaque black BMW M picture (384x256 logical at 2x pixels) with six large tiles (Л.С., Н/М, ЗАРЯД АКБ, ОЖ, МАСЛО ДВС, МАСЛО АКПП); the layout's text cells stay empty and the native background is off. Content keeps modest safe margins (2.5% sides, 3% top/bottom); cropping of the tile edges is still worth checking on the car.",
     "name": "Pulse",
     "layout": "LT_Table_BasicWidget",
     "image": "BackgroundImage_Big",
     "imageSmall": "BackgroundImage_Small",
     "scale": 2,
     "size": [384, 256],
-    "safe": [0.09, 0.10],
+    "safe": [0.025, 0.03],
     "cells": {
       "Title": ["", "Text"],
       "InfoText1strow": ["", "Text"],
@@ -164,8 +164,8 @@
       "key": "widgetTheme",
       "label": "Виджет главного экрана",
       "type": "choice",
-      "default": "light",
-      "options": [["light", "Светлый (яркий)"], ["dark", "Тёмный Pulse M"]]
+      "default": "m",
+      "options": [["m", "Чёрный BMW M"]]
     },
     {
       "key": "page",

@@ -18,6 +18,8 @@ const { ReadOnlyLink, check } = require(path.join(APP, 'link.js'));
 const M = require(path.join(APP, 'model.js'));
 const LINK = require(path.join(APP, 'link.js'));
 const DEMO = require(path.join(APP, 'demo.js'));
+const W = require(path.join(APP, 'widget.js'));
+const { ScaledCanvas } = require(path.join(KIT, 'canvas'));
 
 /* ---------- 1. read-only allow-list ---------- */
 const allow = [
@@ -92,10 +94,257 @@ assert.strictEqual(scanSaved.ecus.length, 1); assert.strictEqual(scanSaved.ecus[
 assert.strictEqual(M.sanitizeScan({ nope: true }), null);
 assert.strictEqual(DEMO.scan().ecus.length, 6);
 
+/* ---------- 2b. widget: black BMW M palette and smooth temperature colours (blue -> white -> amber -> red) ---------- */
+const rgbOf = (hex) => {
+    assert(/^#[0-9A-Fa-f]{6}$/.test(hex), 'hex colour expected: ' + hex);
+    return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+};
+const isBlue = (c) => c[2] > 200 && c[2] - c[0] > 100;
+const isNeutral = (c) => Math.min(c[0], c[1], c[2]) > 200 && Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2]) < 40;
+const isAmber = (c) => c[0] > 220 && c[1] > 120 && c[1] < 220 && c[2] < 110;
+const isRed = (c) => c[0] > 220 && c[1] < 100 && c[2] < 110;
+const mPal = W.PALETTES.m;
+assert.deepStrictEqual(Object.keys(W.PALETTES), ['m'], 'the only widget theme is the black BMW M one');
+const bgRgb = rgbOf(mPal.bg);
+assert(bgRgb[0] < 24 && bgRgb[1] < 24 && bgRgb[2] < 24, 'widget background is black / near-black: ' + mPal.bg);
+assert(Math.min(rgbOf(mPal.text)[0], rgbOf(mPal.text)[1], rgbOf(mPal.text)[2]) >= 250, 'values are bright white');
+assert(Math.min(rgbOf(mPal.label)[0], rgbOf(mPal.label)[1], rgbOf(mPal.label)[2]) > 180, 'labels are light and readable on black');
+assert(mPal.stripes.length === 3 && isBlue(rgbOf(mPal.stripes[0])) && rgbOf(mPal.stripes[1])[2] - rgbOf(mPal.stripes[1])[0] > 60 && isRed(rgbOf(mPal.stripes[2])), 'M tri-colour stripes: light blue, dark blue, red');
+
+// realistic ranges: coolant 40..130 (normal ~70..105, red >115), oil 50..150 (~70..120, red >135), gearbox 30..140 (~50..105, red >120)
+const SENSORS = {
+    coolant: { min: 40, max: 130, red: 115, normal: 90, amber: 109 },
+    oil: { min: 50, max: 150, red: 135, normal: 95, amber: 126 },
+    gearbox: { min: 30, max: 140, red: 120, normal: 80, amber: 110 },
+};
+assert.deepStrictEqual(Object.keys(W.TEMP_STOPS), ['coolant', 'oil', 'gearbox'], 'smooth ramp is defined per sensor');
+assert.deepStrictEqual(Object.keys(SENSORS).map((k) => [W.TEMP_STOPS[k][0][0], W.TEMP_STOPS[k][W.TEMP_STOPS[k].length - 1][0]]), [[40, 130], [50, 150], [30, 140]], 'ramp ranges: coolant 40-130, oil 50-150, gearbox 30-140 °C');
+Object.keys(SENSORS).forEach((k) => {
+    const s = SENSORS[k], col = (v) => W.tempColor(v, k);
+    assert(typeof col(s.normal) === 'string' && /^#[0-9A-F]{6}$/.test(col(s.normal)), k + ': tempColor returns an opaque hex colour');
+    assert(isBlue(rgbOf(col(s.min))), k + ': cold ' + s.min + ' °C is bright blue: ' + col(s.min));
+    assert(isBlue(rgbOf(col(s.min + 10))) && col(s.min + 10) !== col(s.min), k + ': intermediate cold (' + (s.min + 10) + ' °C) is still blue and not the endpoint colour: ' + col(s.min + 10));
+    assert(isNeutral(rgbOf(col(s.normal - 8))) && isNeutral(rgbOf(col(s.normal))) && isNeutral(rgbOf(col(s.normal + 8))), k + ': normal band around ' + s.normal + ' °C is neutral silver-white on black: ' + col(s.normal));
+    assert(isAmber(rgbOf(col(s.amber))), k + ': warm ' + s.amber + ' °C is amber: ' + col(s.amber));
+    assert(isRed(rgbOf(col(s.red))), k + ': red zone threshold ' + s.red + ' °C is bright red: ' + col(s.red));
+    assert.strictEqual(col(s.red), col(s.max), k + ': stays red up to ' + s.max + ' °C');
+    assert.strictEqual(col(s.red + 10), col(s.red), k + ': overheat above the red zone stays red');
+    // continuity: 0.1 °C steps change RGB only slightly across the whole range (no threshold jumps)
+    let prev = rgbOf(col(s.min - 10)), maxStep = 0;
+    const distinct = {};
+    for (let i = Math.round((s.min - 10) * 10); i <= Math.round((s.max + 10) * 10); i++) {
+        const c = col(i / 10), rc = rgbOf(c);
+        maxStep = Math.max(maxStep, Math.abs(rc[0] - prev[0]), Math.abs(rc[1] - prev[1]), Math.abs(rc[2] - prev[2]));
+        prev = rc;
+        distinct[c] = 1;
+    }
+    assert(maxStep <= 6, k + ': colour changes smoothly (max RGB step per 0.1 °C is ' + maxStep + ')');
+    assert(Object.keys(distinct).length > 60, k + ': ramp passes through many intermediate colours, not a few switched ones: ' + Object.keys(distinct).length);
+    // no jump at the red threshold or at the old warning cut-offs (1 °C window)
+    [s.red, 105, 120].forEach((t) => {
+        const a = rgbOf(col(t - 0.5)), b = rgbOf(col(t + 0.5));
+        const dd = Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]));
+        assert(dd <= 45, k + ': no colour jump around ' + t + ' °C (delta ' + dd + ')');
+    });
+    // warm side blends amber -> red instead of jumping from white to red
+    const mid = rgbOf(col((s.amber + s.red) / 2));
+    assert(mid[0] > 220 && mid[1] > 60 && mid[1] < 160 && mid[2] < 110, k + ': between amber and red there is a red-orange blend: ' + col((s.amber + s.red) / 2));
+    assert(W.tempValueColor(s.normal, k) === col(s.normal) && W.tempValueColor(s.red, k) === col(s.red), k + ': digits use the same ramp as accents/bars');
+    assert.strictEqual(col(s.min - 20), col(s.min), k + ': below the scale holds cold blue');
+    assert.strictEqual(col(s.max + 20), col(s.max), k + ': above the scale holds hot red');
+});
+const greyRgb = rgbOf(mPal.muted);
+assert.strictEqual(W.tempColor(null, 'coolant'), mPal.muted, 'no data (null) is muted grey');
+[undefined, NaN, Infinity, -Infinity, '90', {}].forEach((bad, i) => assert.strictEqual(W.tempColor(bad, 'oil'), mPal.muted, 'no data (case ' + i + ') is muted grey'));
+assert.strictEqual(W.tempColor(90, 'unknown'), mPal.muted, 'unknown sensor kind is muted grey');
+assert(Math.max(greyRgb[0], greyRgb[1], greyRgb[2]) < 190 && Math.max(greyRgb[0], greyRgb[1], greyRgb[2]) - Math.min(greyRgb[0], greyRgb[1], greyRgb[2]) < 40, 'no-data colour is a readable muted grey on black: ' + mPal.muted);
+
+// drawing: six large tiles (Л.С., Н/М, ЗАРЯД АКБ / ОЖ, МАСЛО ДВС, МАСЛО АКПП), no PULSE heading, no faults card,
+// labels stay neutral, digits/accents/gauges carry the smooth colour, metric and imperial stay threshold-correct
+const metricCv = new ScaledCanvas(384, 256, 2);     // real font metrics for the recording canvas
+function textCanvas() {
+    const calls = { text: [], roundRect: [], fillRect: [], card: [], strokeRoundRect: [] };
+    const tw = (str, size, opts) => metricCv.textWidth(String(str), size, opts || {});
+    return {
+        calls,
+        text(str, x, y, size, color, opts) { calls.text.push({ str: String(str), x, y, size, color, opts: opts || {} }); return tw(str, size, opts); },
+        textWidth: tw,
+        fillRect(...a) { calls.fillRect.push(a); }, gradientRect() {},
+        roundRect(...a) { calls.roundRect.push(a); }, strokeRoundRect(...a) { calls.strokeRoundRect.push(a); },
+        card(...a) { calls.card.push(a); }, fill() {}, circle() {}, arc() {}, line() {},
+    };
+}
+const drawText = (data, theme) => { const cv = textCanvas(); W.drawBig(cv, 384, 256, data, { safe: [0.025, 0.03], theme: theme || 'm' }); return cv; };
+const findText = (cv, str) => cv.calls.text.filter((c) => c.str === str);
+const colOf = (cv, s) => { const c = findText(cv, s); assert.strictEqual(c.length, 1, 'exactly one "' + s + '" text drawn'); return c[0].color; };
+const accent = (cv, col) => cv.calls.roundRect.some((a) => a[2] === 28 && a[3] === 3.5 && a[5] === col);
+const gauge = (cv, col) => cv.calls.roundRect.some((a) => a[3] === 7 && a[5] === col);
+const TILE_LABELS = ['Л.С.', 'Н/М', 'ЗАРЯД АКБ', 'ОЖ', 'МАСЛО ДВС', 'МАСЛО АКПП'];
+
+const mc = drawText({ coolant: 46, oil: 95, gearbox: 125, batteryPct: 78, powerHp: 340, torqueNm: 450, temp: (v) => v, tempU: '°C', demo: true });
+assert(mc.calls.fillRect.some((a) => a[0] === 0 && a[1] === 0 && a[2] === 384 && a[3] === 256 && a[4] === mPal.bg), 'widget paints its own opaque black full-bleed background');
+TILE_LABELS.concat(['ДЕМО', '12 В', 'л.с.', 'Н·м', '340', '450', '78', '46', '95', '125']).forEach((s) => assert.strictEqual(findText(mc, s).length, 1, 'widget draws "' + s + '" exactly once'));
+['PULSE', 'ДИАГНОСТИКА', 'ОШИБКИ', 'шт', 'ошибок нет', 'активная', 'нет скана'].forEach((s) => assert.strictEqual(findText(mc, s).length, 0, 'widget no longer draws "' + s + '"'));
+assert.strictEqual(mc.calls.text.length, 20, '20 text runs only: 6 labels + 6 values + 6 units + "12 В" + ДЕМО (no heading, no faults card)');
+
+// six large tiles in a 3 x 2 grid filling the 384x256 picture (modest 10 x 8 safe margins, 8 px gaps, 18 px M accent strip)
+assert.strictEqual(mc.calls.card.length, 6, 'exactly six tiles are drawn');
+const cards = mc.calls.card.map((c) => [c[0], c[1], c[2], c[3]]);
+assert.deepStrictEqual(cards, [[10, 26, 116, 107], [134, 26, 116, 107], [258, 26, 116, 107], [10, 141, 116, 107], [134, 141, 116, 107], [258, 141, 116, 107]], 'tiles form a 3 x 2 grid: Л.С. | Н/М | ЗАРЯД АКБ / ОЖ | МАСЛО ДВС | МАСЛО АКПП');
+const covered = cards.reduce((s, c) => s + c[2] * c[3], 0) / (384 * 256);
+assert(covered > 0.75, 'six tiles cover ' + Math.round(covered * 100) + '% of the 384x256 widget picture (old layout: 35%)');
+assert(cards[0][0] <= 12 && cards[2][0] + 116 >= 372 && cards[0][1] <= 28 && cards[3][1] + 107 >= 246, 'tiles reach close to the widget edges with only modest safe margins');
+assert(mc.calls.card.every((c) => c[4] === 9), 'tiles use the same rounded corners');
+TILE_LABELS.forEach((s, i) => {
+    const c = findText(mc, s)[0], card = cards[i];
+    assert.strictEqual(c.x, card[0] + 12, 'label "' + s + '" sits inside its tile');
+    assert(c.y > card[1] && c.y < card[1] + 40, 'label "' + s + '" is in the tile header');
+    assert(c.size >= 10.5, 'label "' + s + '" is large enough to read at widget size: ' + c.size);
+    assert.strictEqual(c.color, mPal.label, 'label "' + s + '" is neutral and readable on black');
+});
+const vCold = findText(mc, '46')[0], v95 = findText(mc, '95')[0], v125 = findText(mc, '125')[0];
+[vCold, v95, v125].forEach((c) => { assert.strictEqual(c.size, 42, 'temperature digits are drawn large (42 pt): ' + c.str); assert(c.y > cards[3][1] + 50 && c.y < cards[3][1] + 90, 'digits sit in the lower half of the tile'); });
+assert.strictEqual(vCold.color, W.tempColor(46, 'coolant'), 'coolant digits use the smooth ramp at 46 °C');
+assert.notStrictEqual(vCold.color, W.tempColor(40, 'coolant'), 'cold coolant digits are the interpolated blue, not just the 40 °C endpoint: ' + vCold.color);
+assert.strictEqual(v95.color, W.tempColor(95, 'oil'), 'oil digits use the smooth ramp at 95 °C');
+assert.strictEqual(v125.color, W.tempColor(125, 'gearbox'), 'gearbox digits use the smooth ramp at 125 °C');
+assert(isBlue(rgbOf(vCold.color)) && isNeutral(rgbOf(v95.color)) && isRed(rgbOf(v125.color)), 'drawn digits: cold blue, normal white, hot red');
+const hpTxt = findText(mc, '340')[0], nmTxt = findText(mc, '450')[0], batTxt = findText(mc, '78')[0];
+[hpTxt, nmTxt, batTxt].forEach((c) => { assert.strictEqual(c.size, 42, 'hp / torque / battery digits are large (42 pt)'); assert.strictEqual(c.color, mPal.text, 'hp / torque / battery values are bright white on black'); assert(c.y > cards[0][1] + 50 && c.y < cards[0][1] + 90, 'value sits in the lower half of its tile'); });
+assert(accent(mc, mPal.power) && gauge(mc, mPal.power), 'Л.С. tile accent and gauge use the M light blue');
+assert(accent(mc, mPal.torque) && gauge(mc, mPal.torque), 'Н/М tile accent and gauge use the M blue');
+assert(accent(mc, W.batteryColor(78)) && gauge(mc, W.batteryColor(78)), 'battery tile accent and gauge use the battery status colour');
+assert(accent(mc, W.tempColor(46, 'coolant')) && gauge(mc, W.tempColor(46, 'coolant')), 'cold coolant accent bar and gauge use the smooth blue');
+assert.notStrictEqual(W.tempColor(46, 'coolant'), W.tempColor(40, 'coolant'), 'cold coolant accent uses the interpolated colour');
+assert(accent(mc, W.tempColor(95, 'oil')) && gauge(mc, W.tempColor(95, 'oil')), 'normal oil accent bar and gauge use the smooth white');
+assert(accent(mc, W.tempColor(125, 'gearbox')) && gauge(mc, W.tempColor(125, 'gearbox')), 'hot gearbox accent bar and gauge use the smooth red');
+const bars = mc.calls.roundRect.filter((a) => a[3] === 7 && a[4] === 3.5);
+assert.strictEqual(bars.length, 15, 'every tile has a 7 px bar: 6 tracks + 3 temperature red zones + 6 value fills');
+assert.strictEqual(mc.calls.roundRect.filter((a) => a[3] === 7 && a[5] === mPal.track).length, 6, 'six bar tracks');
+assert.strictEqual(mc.calls.roundRect.filter((a) => a[3] === 7 && a[5] === mPal.redZone).length, 3, 'three red zones (temperature gauges only)');
+
+// imperial: digits are °F (d.temp), the ramp is fed the real °C value; hp and torque stay metric (Л.С. / Н·м)
+const ic = drawText({ coolant: 120, oil: 30, gearbox: 70, batteryPct: 78, powerHp: 340, torqueNm: 450, temp: (v) => v * 9 / 5 + 32, tempU: '°F', demo: false });
+assert.strictEqual(findText(ic, 'ДЕМО').length, 0, 'no ДЕМО badge without demo data');
+assert.strictEqual(findText(ic, '340').length, 1, 'hp stays metric and is not converted in imperial units');
+assert.strictEqual(findText(ic, '450').length, 1, 'torque stays metric and is not converted in imperial units');
+assert.strictEqual(findText(ic, 'л.с.').length, 1, 'hp unit л.с. stays in imperial mode');
+assert.strictEqual(findText(ic, 'Н·м').length, 1, 'torque unit Н·м stays in imperial mode');
+assert.strictEqual(colOf(ic, '340'), mPal.text, 'hp digit stays white');
+assert.strictEqual(findText(ic, '248').length, 1, 'imperial coolant 120 °C is displayed as 248 °F');
+assert.strictEqual(findText(ic, '86').length, 1, 'imperial oil 30 °C is displayed as 86 °F');
+assert.strictEqual(findText(ic, '158').length, 1, 'imperial gearbox 70 °C is displayed as 158 °F');
+assert.strictEqual(findText(ic, '°F').length, 3, 'imperial unit is shown on all three temperature tiles');
+assert.strictEqual(colOf(ic, '248'), W.tempColor(120, 'coolant'), 'imperial coolant 248 °F (120 °C) is coloured by its real °C value');
+assert(isRed(rgbOf(colOf(ic, '248'))), 'imperial hot coolant is red');
+assert.strictEqual(colOf(ic, '86'), W.tempColor(30, 'oil'), 'imperial oil 86 °F (30 °C) is coloured by its real °C value');
+assert(isBlue(rgbOf(colOf(ic, '86'))), 'imperial cold oil (86 °F) is blue, not warm by the °F number');
+assert.strictEqual(colOf(ic, '158'), W.tempColor(70, 'gearbox'), 'imperial gearbox 158 °F (70 °C) is coloured by its real °C value');
+assert(isNeutral(rgbOf(colOf(ic, '158'))), 'imperial normal gearbox (158 °F) stays neutral, not red by the °F number');
+assert.notStrictEqual(colOf(ic, '158'), W.tempColor(158, 'gearbox'), 'the ramp is never fed the converted °F number');
+assert(accent(ic, W.tempColor(120, 'coolant')) && accent(ic, W.tempColor(30, 'oil')) && accent(ic, W.tempColor(70, 'gearbox')), 'imperial accent bars are keyed on °C too');
+
+// no data: dashes for all six values, muted grey, no invented numbers, demo badge only when demo is on
+const nd = drawText({ coolant: null, oil: NaN, gearbox: undefined, batteryPct: null, powerHp: null, torqueNm: undefined, temp: (v) => v, tempU: '°C' });
+assert.strictEqual(findText(nd, '--').length, 6, 'no data draws dashes for hp, torque, battery and all three temperatures');
+assert(findText(nd, '--').every((c) => c.color === mPal.muted), 'no-data dashes stay muted grey');
+TILE_LABELS.forEach((s) => assert.strictEqual(findText(nd, s).length, 1, 'no-data widget still shows the tile label ' + s));
+assert.strictEqual(nd.calls.roundRect.filter((a) => a[2] === 28 && a[3] === 3.5 && a[5] === mPal.muted).length, 6, 'no-data accents on all six tiles are muted grey');
+assert(!accent(nd, mPal.power) && !accent(nd, mPal.torque), 'no-data hp/torque tiles show no lit accent');
+const ndFills = nd.calls.roundRect.filter((a) => a[3] === 7 && [mPal.power, mPal.torque, mPal.blue, mPal.amber, mPal.coral, mPal.muted].indexOf(a[5]) >= 0);
+assert.strictEqual(ndFills.length, 0, 'no-data gauges are empty (no value fill), only the track and temperature red zones are drawn');
+assert.strictEqual(findText(nd, 'ДЕМО').length, 0, 'no ДЕМО badge in the no-data picture');
+
+// rounding: hp and torque are shown as whole numbers (340.4 -> 340, 449.6 -> 450); 3-digit values fit inside their tiles
+const rnd = drawText({ coolant: 93, oil: 103, gearbox: 86, batteryPct: 100, powerHp: 340.4, torqueNm: 449.6, temp: (v) => v, tempU: '°C' });
+assert.strictEqual(findText(rnd, '340').length, 1, 'hp rounds to a whole number');
+assert.strictEqual(findText(rnd, '450').length, 1, 'torque rounds to a whole number');
+assert.strictEqual(findText(rnd, '100').length, 1, '100 % fits');
+TILE_LABELS.forEach((s, i) => {
+    const c = findText(rnd, s)[0], card = cards[i];
+    assert(cvFit(rnd, c, card), 'label "' + s + '" fits inside tile ' + i + ' at 116 px width');
+});
+function cvFit(cv, c, card) {
+    // real font width of the drawn run: labels and numbers must stay inside the 116 px tile with 12 px padding
+    const w = metricCv.textWidth(c.str, c.size, c.opts);
+    return c.x >= card[0] + 12 - 0.01 && c.x + w <= card[0] + card[2] - 12 + 0.01;
+}
+['340', '450', '100', '93', '103', '86'].forEach((s, i) => {
+    const c = findText(rnd, s)[0], card = cards[i];
+    assert(cvFit(rnd, c, card), 'value "' + s + '" at ' + c.size + ' pt fits inside its tile: ' + metricCv.textWidth(c.str, c.size, c.opts).toFixed(1) + ' px');
+});
+const units = findText(rnd, 'л.с.').concat(findText(rnd, 'Н·м')).concat(findText(rnd, '%')).concat(findText(rnd, '°C'));
+assert.strictEqual(units.length, 6, 'all six tiles show their unit');
+units.forEach((u, i) => {
+    const card = cards[i], vc = findText(rnd, ['340', '450', '100', '93', '103', '86'][i])[0];
+    const vw = metricCv.textWidth(vc.str, vc.size, vc.opts), uw = metricCv.textWidth(u.str, u.size, u.opts);
+    assert(Math.abs(u.x - (card[0] + 12 + vw + 5)) < 0.02, 'unit "' + u.str + '" is drawn right after the value');
+    assert(u.x + uw <= card[0] + card[2] - 10, 'unit "' + u.str + '" (' + uw.toFixed(1) + ' px) fits inside its tile');
+});
+// worst-case real values still fit: 3-digit hp/torque and 100 % / 3-digit temperatures (incl. hot 130/150/140)
+[['999', '760', '100'], ['130', '150', '140']].forEach((vals) => {
+    const cvx = drawText({ coolant: 130, oil: 150, gearbox: 140, batteryPct: 100, powerHp: 999, torqueNm: 760, temp: (v) => v, tempU: '°C' });
+    vals.forEach((s, i) => {
+        const c = findText(cvx, s)[0], card = cards[i];
+        assert(c && cvFit(cvx, c, card), 'worst-case "' + s + '" fits inside its tile');
+    });
+    const us = findText(cvx, 'л.с.').concat(findText(cvx, 'Н·м')).concat(findText(cvx, '%')).concat(findText(cvx, '°C'));
+    us.forEach((u, i) => {
+        const card = cards[i], vc = findText(cvx, vals[i])[0];
+        const end = u.x + metricCv.textWidth(u.str, u.size, u.opts);
+        assert(end <= card[0] + card[2] - 10, 'worst-case unit "' + u.str + '" with "' + vals[i] + '" fits: ends at ' + end.toFixed(1) + ', tile inner edge ' + (card[0] + card[2] - 10));
+    });
+});
+
+// picture: same opaque 768x512 black panel for big and small, legacy theme names fall back to it
+const sample = { coolant: 93, oil: 103, gearbox: 86, batteryPct: 78, powerHp: 340, torqueNm: 450, temp: (v) => v, tempU: '°C' };
+const picA = new ScaledCanvas(384, 256, 2), picB = new ScaledCanvas(384, 256, 2), picC = new ScaledCanvas(384, 256, 2);
+W.drawBig(picA, 384, 256, sample, { safe: [0.025, 0.03], theme: 'm' });
+W.drawBig(picB, 384, 256, sample);                                       // default theme + default safe margins
+W.drawBig(picC, 384, 256, sample, { safe: [0.025, 0.03], theme: 'light' });   // old saved theme name
+assert.strictEqual(picA.canvas.w, 768); assert.strictEqual(picA.canvas.h, 512);
+const dA = picA.canvas.d;
+assert(Buffer.compare(Buffer.from(dA), Buffer.from(picB.canvas.d)) === 0, 'big and small pictures are identical (same full panel, default theme is black M)');
+assert(Buffer.compare(Buffer.from(dA), Buffer.from(picC.canvas.d)) === 0, 'old saved theme names (light/dark) fall back to the black M theme');
+let allOpaque = true;
+for (let i = 3; i < dA.length; i += 4) if (dA[i] !== 255) { allOpaque = false; break; }
+assert(allOpaque, 'every pixel of the widget picture is opaque: full-bleed black, no transparent corners');
+[[0, 0], [767, 0], [0, 511], [767, 511]].forEach(([x, y]) => {
+    const i = (y * 768 + x) * 4;
+    assert(dA[i] < 24 && dA[i + 1] < 24 && dA[i + 2] < 24, 'corners are black/near-black at ' + x + ',' + y + ': ' + [dA[i], dA[i + 1], dA[i + 2]].join(','));
+});
+// tiles really reach the edges on the rendered pixels: the tile body near (x0+6, y0+40) is graphite, not background;
+// the slim top strip holds the M stripes (blue and red pixels near the top-left)
+const px = (x, y) => { const i = (y * 768 + x) * 4; return [dA[i], dA[i + 1], dA[i + 2]]; };
+const topLeftTile = px(2 * 20, 2 * 40);
+assert(topLeftTile[0] > 10 && topLeftTile[0] < 60 && topLeftTile[2] > topLeftTile[0], 'tile body starts close to the left/top edge (graphite card): ' + topLeftTile.join(','));
+const bottomRightTile = px(2 * 360, 2 * 222);
+assert(bottomRightTile[0] > 10 && bottomRightTile[0] < 60, 'tile body reaches close to the right/bottom edge: ' + bottomRightTile.join(','));
+let stripeBlue = 0, stripeRed = 0;
+for (let y = 2 * 8; y < 2 * 24; y++) for (let x = 2 * 8; x < 2 * 40; x++) {
+    const c = px(x, y);
+    if (isBlue(c)) stripeBlue++;
+    if (isRed(c)) stripeRed++;
+}
+assert(stripeBlue > 30 && stripeRed > 30, 'M tri-colour stripes are drawn in the top-left accent strip');
+const midGap = px(2 * (126), 2 * 80);   // 8 px gap between column 1 and 2
+assert(midGap[0] < 24 && midGap[1] < 24 && midGap[2] < 24, 'the gap between tiles shows the black background: ' + midGap.join(','));
+
 /* ---------- 3. boot the real app with demo data on the real recorder ---------- */
 const { Recorder } = require(path.join(KIT, 'record'));
 const themes = require(path.join(KIT, 'themes'));
 const SPEC = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8'));
+// the exact picture main.js renderWidget should produce for a given widgetData() result
+const expectedPic = (data) => {
+    const sc = new ScaledCanvas(384, 256, 2);
+    sc.clear([0, 0, 0, 0]);
+    W.drawBig(sc, 384, 256, data, { safe: SPEC.startWidget.safe, theme: 'm' });
+    return sc.canvas.d;
+};
+const samePic = (cv, data, msg) => {
+    assert(cv && cv.w === 768 && cv.h === 512, 'widget picture is 768x512: ' + msg);
+    assert(Buffer.compare(Buffer.from(cv.d), Buffer.from(expectedPic(data))) === 0, msg);
+};
 const realSetInterval = global.setInterval;
 let intervals = [];
 global.setInterval = (fn, ms) => { intervals.push({ fn, ms }); return { unref() {} }; };
@@ -106,12 +355,12 @@ async function boot(dir, over, opts) {
     require(path.join(APP, 'main.js'));
     intervals = [];
     const S = {}; SPEC.settings.forEach((s) => { S[s.key] = s.default; }); Object.assign(S, over || {});
-    const clicks = {}, texts = []; let frame = null, last = null, tab = null;
+    const clicks = {}, texts = []; let frame = null, last = null, tab = null, visCb = null;
     const widget = { active: false, fn: null, fps: 0, cells: {}, changes: [] };
     const live = opts && opts.live;
     const ctx = {
         ui: {
-            onClick(n, fn) { clicks[n] = fn; }, text() {}, image: async () => {}, onVisible() {}, onFocus() {},
+            onClick(n, fn) { clicks[n] = fn; }, text() {}, image: async () => {}, onVisible(fn) { visCb = fn; }, onFocus() {},
             isVisible: () => true, comp: () => null,
         },
         widget: {
@@ -140,6 +389,7 @@ async function boot(dir, over, opts) {
     const go = async (i) => { const r = tab(i); if (r && r.then) await r; };
     return {
         draw, go, clicks, texts, S, intervals, live,
+        setVisible(on) { assert(visCb, 'ui.onVisible handler registered'); visCb('MAIN', !!on); },
         press: (n) => { assert(clicks[n], 'handler ' + n); const r = clicks[n](); return r && r.then ? r : null; },
         targets: () => last.targets.map((x) => x.key),
         runTarget: async (key) => { const tg = last.targets.find((x) => x.key === key); assert(tg, 'target ' + key + ' (have ' + last.targets.map((x) => x.key).join(',') + ')'); await tg.run(); },
@@ -264,6 +514,9 @@ async function pollNow(b, ms) {
         assert.strictEqual(SPEC.startWidget.imageSmall, 'BackgroundImage_Small', 'small picture cell');
         assert(SPEC.startWidget.scale === 2 && SPEC.startWidget.size[0] === 384 && SPEC.startWidget.size[1] === 256, 'widget picture is 384x256 at 2x');
         assert.strictEqual(SPEC.startWidget.cells.background[0], false, 'native HMI widget background/scrim is off');
+        const wtSet = SPEC.settings.find((s) => s.key === 'widgetTheme');
+        assert(wtSet && wtSet.default === 'm' && wtSet.options.length === 1 && wtSet.options[0][0] === 'm', 'widgetTheme setting defaults to the black BMW M theme: ' + JSON.stringify(wtSet));
+        assert(SPEC.startWidget.safe[0] <= 0.03 && SPEC.startWidget.safe[1] <= 0.04, 'widget picture uses modest safe margins so the tiles fill it: ' + SPEC.startWidget.safe.join(','));
         ['Title', 'InfoText1strow', 'InfoText2ndtrow', 'InfoText3rdrow'].forEach((k) => {
             assert(SPEC.startWidget.cells[k] && SPEC.startWidget.cells[k][0] === '', 'BasicWidget text cell ' + k + ' stays empty');
         });
@@ -275,7 +528,9 @@ async function pollNow(b, ms) {
         assert(wSmall && wSmall.w === 768 && wSmall.h === 512, 'small widget is drawn as a 768x512 picture');
         assert(wSmall.d.some((x) => x > 0), 'small widget draws a picture');
         assert.strictEqual(wSmall.d[3], 255, 'small widget picture is opaque');
-        assert(wSmall.d[0] > 180 && wSmall.d[1] > 190 && wSmall.d[2] > 200, 'small widget default palette is light and bright: ' + [wSmall.d[0], wSmall.d[1], wSmall.d[2]].join(','));
+        assert(wSmall.d[0] < 24 && wSmall.d[1] < 24 && wSmall.d[2] < 24, 'small widget default palette is black BMW M: ' + [wSmall.d[0], wSmall.d[1], wSmall.d[2]].join(','));
+        const brSmall = ((512 - 1) * 768 + 767) * 4;
+        assert(wSmall.d[brSmall + 3] === 255 && wSmall.d[brSmall] < 24 && wSmall.d[brSmall + 1] < 24 && wSmall.d[brSmall + 2] < 24, 'small widget is black and opaque all the way to the bottom-right corner');
         const cell = (spawn, name) => b.widget.cells[spawn + ':' + name] && b.widget.cells[spawn + ':' + name].value;
         assert.strictEqual(cell(1, 'Title'), '', 'small widget keeps the BasicWidget title empty: the picture carries the content');
         assert.strictEqual(cell(1, 'InfoText1strow'), '', 'small widget keeps BasicWidget info row 1 empty');
@@ -287,7 +542,9 @@ async function pollNow(b, ms) {
         assert(big && big.w === 768 && big.h === 512, 'big widget is 768x512 pixels');
         assert(big.d.some((x) => x > 0), 'big widget draws a picture');
         assert.strictEqual(big.d[3], 255, 'big widget has its own opaque full-bleed panel; native HMI background is off');
-        assert(big.d[0] > 180 && big.d[1] > 190 && big.d[2] > 200, 'default widget palette is light and bright: ' + [big.d[0], big.d[1], big.d[2]].join(','));
+        assert(big.d[0] < 24 && big.d[1] < 24 && big.d[2] < 24, 'big widget default palette is black BMW M: ' + [big.d[0], big.d[1], big.d[2]].join(','));
+        const brBig = ((512 - 1) * 768 + 767) * 4;
+        assert(big.d[brBig + 3] === 255 && big.d[brBig] < 24 && big.d[brBig + 1] < 24 && big.d[brBig + 2] < 24, 'big widget is black and opaque all the way to the bottom-right corner');
         assert.strictEqual(cell(2, 'Title'), '', 'big widget hides the HMI title');
         assert.strictEqual(cell(2, 'InfoText1strow'), '', 'big widget keeps the HMI info row empty');
         assert.strictEqual(cell(2, 'background'), false, 'placed widget explicitly turns the native background off');
@@ -298,6 +555,8 @@ async function pollNow(b, ms) {
         b2.widget.resetCells();
         const wSmall2 = await b2.widget.draw({ spawnId: 1, big: false, visible: true });
         assert(wSmall2 && wSmall2.w === 768 && wSmall2.h === 512 && wSmall2.d.some((x) => x > 0), 'small widget draws without vehicle data');
+        const nullData = { coolant: null, oil: null, gearbox: null, batteryPct: null, powerHp: null, torqueNm: null, temp: (v) => v, tempU: '°C', demo: false };
+        samePic(wSmall2, nullData, 'no-data widget shows -- for all six tiles (hp, torque, battery and three temperatures), no invented values');
         const cell2 = (spawn, name) => b2.widget.cells[spawn + ':' + name] && b2.widget.cells[spawn + ':' + name].value;
         assert.strictEqual(cell2(1, 'Title'), '', 'small widget title stays empty without data');
         assert.strictEqual(cell2(1, 'InfoText1strow'), '', 'small widget info rows stay empty without data');
@@ -473,7 +732,68 @@ async function pollNow(b, ms) {
             if (dir4) try { rmdir(dir4); } catch (e) { /* ignore */ }
         }
 
-        console.log('diag_hub: ' + allow.length + ' allowed requests, ' + deny.length + ' blocked, model checks, ' + 5 + ' pages rendered, widget big+small, battery/gearbox data-layer regressions.');
+        /* ---------- 4d. widget hp / torque: torque * rpm / 9549 * 1.35962, null -> --, rpm fallback when only the widget is shown ---------- */
+        const dir5 = fs.mkdtempSync(path.join(os.tmpdir(), 'diaghub-'));
+        const dir6 = fs.mkdtempSync(path.join(os.tmpdir(), 'diaghub-'));
+        try {
+            const expectHp = (450 * 3000 / 9549) * 1.35962;       // 450 N·m at 3000 rpm -> 141.38 kW -> ~192.2 hp
+            assert(Math.abs(expectHp - 192.2) < 0.1, 'sanity: 450 N·m at 3000 rpm is ~192 hp, got ' + expectHp);
+            const ls5 = liveSignals({ answer: (target, sid) => (sid === 0x01 ? [0x7F, 0x01, 0x11] : [0x7F, sid, 0x31]) });
+            const b5 = await boot(dir5, { demo: 'off', autoScan: false }, { live: ls5 });
+            await wait(10);
+            push(ls5, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 78 });
+            push(ls5, 'de.bmw.infotainment.vehicle.CDS', 'statusEngineTemperature', { temperatureEngineDrive: 90 + 48, temperatureEngineOilDrive: 100 + 48 });
+            push(ls5, 'de.bmw.infotainment.drivingexcitement.FES', 'statusActualValueTorque2', { actualValueTorqueCrankshaft: 2947 });   // 2947 * 0.5 - 1023.5 = 450 N·m
+            b5.widget.setActive(true); b5.widget.resetCells();
+            // torque without rpm: Л.С. shows --, Н/М shows 450
+            const w5a = await b5.widget.draw({ spawnId: 1, big: false, visible: true });
+            samePic(w5a, { coolant: 90, oil: 100, gearbox: null, batteryPct: 78, powerHp: null, torqueNm: 450, temp: (v) => v, tempU: '°C', demo: false }, 'widget shows 450 N·m and -- hp while rpm is missing');
+            push(ls5, 'de.bmw.infotainment.vehicle.CDS', 'statusEngineSpeed2', { actualValueRPMEngineCrankshaft: 12000 });      // 12000 * 0.25 = 3000 rpm
+            const w5b = await b5.widget.draw({ spawnId: 1, big: true, visible: true });
+            samePic(w5b, { coolant: 90, oil: 100, gearbox: null, batteryPct: 78, powerHp: expectHp, torqueNm: 450, temp: (v) => v, tempU: '°C', demo: false }, 'widget picture carries torque 450 N·m and hp = 450 * 3000 / 9549 * 1.35962 (~192) from live torque + rpm');
+            // same data in imperial units: the picture only differs in the °F temperature digits; hp / torque stay metric
+            b5.S.units = 'imperial';
+            const w5c = await b5.widget.draw({ spawnId: 2, big: true, visible: true });
+            samePic(w5c, { coolant: 90, oil: 100, gearbox: null, batteryPct: 78, powerHp: expectHp, torqueNm: 450, temp: (v) => v * 9 / 5 + 32, tempU: '°F', demo: false }, 'imperial settings keep hp (192) and torque (450) metric and only convert the temperatures');
+            b5.S.units = 'metric';
+
+            // app page hidden (visible=false), only the home-screen widget active, no SOME/IP rpm:
+            // pollFallback must read OBD rpm (PID 0C, read-only) so hp can recover; speed PID 0D is not read for the widget
+            const ls6 = liveSignals({
+                answer: (target, sid, data) => {
+                    if (sid === 0x01) {
+                        if (data[0] === 0x0C && target === 0x12) return [0x41, 0x0C, 0x2E, 0xE0];     // ((0x2E << 8) | 0xE0) / 4 = 3000 rpm
+                        return [0x7F, 0x01, 0x11];
+                    }
+                    return [0x7F, sid, 0x31];
+                },
+            });
+            const b6 = await boot(dir6, { demo: 'off', autoScan: false }, { live: ls6 });
+            await wait(10);
+            push(ls6, 'de.bmw.infotainment.drivingexcitement.FES', 'statusActualValueTorque2', { actualValueTorqueCrankshaft: 2947 });
+            b6.setVisible(false);                    // the app page is closed; the widget is still on the home screen
+            b6.widget.setActive(true); b6.widget.resetCells();
+            ls6.calls.length = 0;
+            const w6a = await b6.widget.draw({ spawnId: 1, big: false, visible: true });
+            samePic(w6a, { coolant: null, oil: null, gearbox: null, batteryPct: null, powerHp: null, torqueNm: 450, temp: (v) => v, tempU: '°C', demo: false }, 'before the fallback poll: 450 N·m, -- hp');
+            await pollNow(b6);
+            const obdPid = (pid) => ls6.calls.some((c) => c.sid === 0x01 && c.target === 0x12 && c.data.length === 1 && c.data[0] === pid);
+            assert(obdPid(0x0C), 'with only the widget shown, pollFallback reads rpm over OBD (PID 0C, read-only)');
+            assert(!obdPid(0x0D), 'widget-only rpm fallback does not read speed (PID 0D belongs to the live page)');
+            assert(ls6.calls.every((c) => c.sid === 0x01 || c.sid === 0x22 || c.sid === 0x19), 'widget fallback uses read-only services only');
+            const w6b = await b6.widget.draw({ spawnId: 1, big: false, visible: true });
+            samePic(w6b, { coolant: null, oil: null, gearbox: null, batteryPct: null, powerHp: expectHp, torqueNm: 450, temp: (v) => v, tempU: '°C', demo: false }, 'after the fallback poll: hp appears from torque + OBD rpm even with the app page closed');
+            // and when the widget is no longer shown, the rpm fallback is not polled any more
+            b6.widget.setActive(false);
+            ls6.calls.length = 0;
+            await pollNow(b6);
+            assert(!ls6.calls.some((c) => c.sid === 0x01), 'no OBD fallback when neither the app page nor the widget is shown');
+        } finally {
+            try { rmdir(dir5); } catch (e) { /* ignore */ }
+            try { rmdir(dir6); } catch (e) { /* ignore */ }
+        }
+
+        console.log('diag_hub: ' + allow.length + ' allowed requests, ' + deny.length + ' blocked, model checks, ' + 5 + ' pages rendered, widget big+small (black M, six tiles, smooth temperature colours, hp/torque), battery/gearbox data-layer regressions.');
         console.log('M Vitals / Pulse Diagnostics read-only checks passed.');
     } finally {
         Module._load = load; global.setInterval = realSetInterval;
