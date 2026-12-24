@@ -2,17 +2,17 @@
 /**
  * widget.js - home-screen widget for Pulse Diagnostics.
  *
- * Big widget (384x256 logical, drawn at twice the pixels): a full-bleed opaque panel with
+ * Big and small widget (384x256 logical, drawn at twice the pixels): a full-bleed opaque panel with
  *   - engine coolant temperature
  *   - engine oil temperature
  *   - gearbox oil temperature
  *   - fault count (from the last read-only scan)
  *   - 12 V battery charge
+ * The picture goes into BMW BasicWidget's picture cells (BackgroundImage_Big / BackgroundImage_Small,
+ * a plain LT_Label_WidgetBackground child with no shadow_content mask), so the HMI draws it without
+ * the Drive Recorder vignette; both sizes get the same panel picture.
  * Two palettes: "light" (default; light silver panel, dark text, M accents) and "dark"
- * (graphite Pulse M panel). The light one is the default because the HMI's Drive Recorder
- * template draws the picture through a dark edge/vignette mask that turns dark panels muddy.
- * Small widget: the same five values in the HMI layout's text lines (ASCII only, as the
- * HMI strips non-ASCII from those cells).
+ * (graphite Pulse M panel).
  *
  * Pure drawing: no vehicle access, no network; the caller supplies the numbers.
  */
@@ -152,11 +152,9 @@ function drawBig(cv, w, h, data, opts) {
     const box = safeBox(w, h, o.safe || [0.09, 0.10]);
     const { x0, x1, y0, y1, w: iw, h: ih } = box;
 
-    // Full-bleed, opaque panel. The HMI's Drive Recorder template normally draws its picture
-    // through LT_Label_WidgetBackgroundMask / shadow_content (dark edge, strongest at the top);
-    // the layout's native background cell is off (app.json "background": false), and our own
-    // bright opaque panel replaces the dark HMI surface. The light palette leaves the brightest
-    // possible pixels under the skin mask.
+    // Full-bleed, opaque panel in BMW BasicWidget's picture cells (LT_Label_WidgetBackground, no
+    // mask / shadow_content), so no dark HMI vignette is drawn over it. Content still stays inside
+    // safe margins until this layout's cropping is checked on the car.
     cv.gradientRect(0, 0, w, h, P.bg);
     for (let yy = 0; yy < h; yy += 16) cv.fillRect(0, yy, w, 1, P.scan);
 
@@ -226,24 +224,4 @@ function drawBig(cv, w, h, data, opts) {
     });
 }
 
-/**
- * Text cells for the HMI's small widget layout (ASCII only: the HMI strips non-ASCII from
- * these strings). The picture (BackgroundImage1) is used by the big widget.
- */
-function smallCells(d) {
-    const x = d || {};
-    const t = (v) => (isNum(v) ? String(Math.round(x.temp(v))) + (x.tempLetter || 'C') : '--');
-    const b = isNum(x.batteryPct) ? Math.round(x.batteryPct) + '%' : '--%';
-    const f = x.faults && x.faults.hasScan ? String(x.faults.total) : '--';
-    return {
-        Title: ['Pulse', 'Text'],
-        TextRecordings: ['Coolant ' + t(x.coolant), 'Text'],
-        TextCam: ['Oil ' + t(x.oil), 'Text'],
-        TimeElapsed: ['Gearbox ' + t(x.gearbox), 'Text'],
-        TimeRemaining: ['Faults ' + f + ' | 12V ' + b, 'Text'],
-        ProgressbarVisible: [isNum(x.batteryPct), 'Bool'],
-        Progress: [isNum(x.batteryPct) ? Math.round(Math.max(0, Math.min(1, x.batteryPct / 100)) * 100) / 100 : 0, 'Float'],
-    };
-}
-
-module.exports = { drawBig, smallCells, tempColor, tempValueColor, batteryColor, batteryValueColor, safeBox, faultSub, fitSize, PALETTES };
+module.exports = { drawBig, tempColor, tempValueColor, batteryColor, batteryValueColor, safeBox, faultSub, fitSize, PALETTES };

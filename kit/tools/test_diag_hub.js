@@ -215,43 +215,52 @@ function clean(t) {
         await b2.go(2); t = await b2.draw(); clean(t);
         assert(t.some((s) => /Ожидание данных/i.test(s)) || t.some((s) => /--/.test(s)), 'empty live page is graceful');
 
-        // home-screen widget: big picture + small text cells, demo and real no-data paths
-        assert(SPEC.startWidget && SPEC.startWidget.layout === 'LT_Table_OnlineApps_DriveRecorderWidget', 'startWidget spec is present');
+        // home-screen widget: unmasked BasicWidget layout, picture on both sizes, demo and no-data paths
+        assert(SPEC.startWidget && SPEC.startWidget.layout === 'LT_Table_BasicWidget', 'startWidget uses BMW BasicWidget (plain LT_Label_WidgetBackground, no shadow_content): ' + (SPEC.startWidget && SPEC.startWidget.layout));
+        assert(SPEC.startWidget.layout !== 'LT_Table_OnlineApps_DriveRecorderWidget' && SPEC.startWidget.image !== 'BackgroundImage1', 'the masked Drive Recorder layout / BackgroundImage1 cell is not used');
+        assert(['ErrorInfo', 'ProgressbarVisible', 'Progress', 'TextRecordings', 'TextCam', 'TimeElapsed', 'TimeRemaining'].every((k) => !(k in SPEC.startWidget.cells)), 'no Drive Recorder cells are sent to the BasicWidget layout');
+        assert.strictEqual(SPEC.startWidget.image, 'BackgroundImage_Big', 'big picture cell');
+        assert.strictEqual(SPEC.startWidget.imageSmall, 'BackgroundImage_Small', 'small picture cell');
         assert(SPEC.startWidget.scale === 2 && SPEC.startWidget.size[0] === 384 && SPEC.startWidget.size[1] === 256, 'widget picture is 384x256 at 2x');
         assert.strictEqual(SPEC.startWidget.cells.background[0], false, 'native HMI widget background/scrim is off');
+        ['Title', 'InfoText1strow', 'InfoText2ndtrow', 'InfoText3rdrow'].forEach((k) => {
+            assert(SPEC.startWidget.cells[k] && SPEC.startWidget.cells[k][0] === '', 'BasicWidget text cell ' + k + ' stays empty');
+        });
+        const mguSrc = fs.readFileSync(path.join(KIT, 'mgu.js'), 'utf8');
+        assert(/_pictureCell/.test(mguSrc) && /imageSmall/.test(mguSrc), 'widget runtime writes the small picture to startWidget.imageSmall');
         b.widget.setActive(true);
         b.widget.resetCells();
         let wSmall = await b.widget.draw({ spawnId: 1, big: false, visible: true });
-        assert.strictEqual(wSmall, null, 'small widget is text cells, no picture');
+        assert(wSmall && wSmall.w === 768 && wSmall.h === 512, 'small widget is drawn as a 768x512 picture');
+        assert(wSmall.d.some((x) => x > 0), 'small widget draws a picture');
+        assert.strictEqual(wSmall.d[3], 255, 'small widget picture is opaque');
+        assert(wSmall.d[0] > 180 && wSmall.d[1] > 190 && wSmall.d[2] > 200, 'small widget default palette is light and bright: ' + [wSmall.d[0], wSmall.d[1], wSmall.d[2]].join(','));
         const cell = (spawn, name) => b.widget.cells[spawn + ':' + name] && b.widget.cells[spawn + ':' + name].value;
-        assert.strictEqual(cell(1, 'Title'), 'Pulse');
-        assert(/^Coolant \d+C$/.test(cell(1, 'TextRecordings') || ''), 'small coolant: ' + cell(1, 'TextRecordings'));
-        assert(/^Oil \d+C$/.test(cell(1, 'TextCam') || ''), 'small oil: ' + cell(1, 'TextCam'));
-        assert(/^Gearbox \d+C$/.test(cell(1, 'TimeElapsed') || ''), 'small gearbox: ' + cell(1, 'TimeElapsed'));
-        assert(/^Faults 9 \| 12V \d+%$/.test(cell(1, 'TimeRemaining') || ''), 'small faults + battery: ' + cell(1, 'TimeRemaining'));
-        assert.strictEqual(cell(1, 'ProgressbarVisible'), true, 'small battery bar visible');
-        assert(cell(1, 'Progress') > 0.7 && cell(1, 'Progress') < 0.9, 'small battery progress: ' + cell(1, 'Progress'));
+        assert.strictEqual(cell(1, 'Title'), '', 'small widget keeps the BasicWidget title empty: the picture carries the content');
+        assert.strictEqual(cell(1, 'InfoText1strow'), '', 'small widget keeps BasicWidget info row 1 empty');
+        assert.strictEqual(cell(1, 'InfoText2ndtrow'), '', 'small widget keeps BasicWidget info row 2 empty');
+        assert.strictEqual(cell(1, 'InfoText3rdrow'), '', 'small widget keeps BasicWidget info row 3 empty');
+        assert.strictEqual(cell(1, 'background'), false, 'small widget explicitly turns the native background off');
+        assert.strictEqual(cell(1, 'TextRecordings'), undefined, 'no Drive Recorder text cells are sent');
         const big = await b.widget.draw({ spawnId: 2, big: true, visible: true });
         assert(big && big.w === 768 && big.h === 512, 'big widget is 768x512 pixels');
         assert(big.d.some((x) => x > 0), 'big widget draws a picture');
         assert.strictEqual(big.d[3], 255, 'big widget has its own opaque full-bleed panel; native HMI background is off');
         assert(big.d[0] > 180 && big.d[1] > 190 && big.d[2] > 200, 'default widget palette is light and bright: ' + [big.d[0], big.d[1], big.d[2]].join(','));
         assert.strictEqual(cell(2, 'Title'), '', 'big widget hides the HMI title');
+        assert.strictEqual(cell(2, 'InfoText1strow'), '', 'big widget keeps the HMI info row empty');
         assert.strictEqual(cell(2, 'background'), false, 'placed widget explicitly turns the native background off');
-        assert.strictEqual(cell(1, 'background'), false, 'small widget explicitly turns the native background off');
         assert.strictEqual(b.widget.fps, 4, 'widget redraw rate');
 
         // without demo and without a scan: graceful dashes, no invented values
         b2.widget.setActive(true);
         b2.widget.resetCells();
-        await b2.widget.draw({ spawnId: 1, big: false, visible: true });
+        const wSmall2 = await b2.widget.draw({ spawnId: 1, big: false, visible: true });
+        assert(wSmall2 && wSmall2.w === 768 && wSmall2.h === 512 && wSmall2.d.some((x) => x > 0), 'small widget draws without vehicle data');
         const cell2 = (spawn, name) => b2.widget.cells[spawn + ':' + name] && b2.widget.cells[spawn + ':' + name].value;
-        assert.strictEqual(cell2(1, 'Title'), 'Pulse');
-        assert.strictEqual(cell2(1, 'TextRecordings'), 'Coolant --', 'real no-data coolant');
-        assert.strictEqual(cell2(1, 'TextCam'), 'Oil --', 'real no-data oil');
-        assert.strictEqual(cell2(1, 'TimeElapsed'), 'Gearbox --', 'real no-data gearbox');
-        assert.strictEqual(cell2(1, 'TimeRemaining'), 'Faults -- | 12V --%', 'real no-data faults+battery');
-        assert.strictEqual(cell2(1, 'ProgressbarVisible'), false, 'no battery bar without data');
+        assert.strictEqual(cell2(1, 'Title'), '', 'small widget title stays empty without data');
+        assert.strictEqual(cell2(1, 'InfoText1strow'), '', 'small widget info rows stay empty without data');
+        assert.strictEqual(cell2(1, 'background'), false, 'small widget background stays off without data');
         const big2 = await b2.widget.draw({ spawnId: 2, big: true, visible: true });
         assert(big2 && big2.w === 768 && big2.h === 512 && big2.d.some((x) => x > 0), 'big widget draws without vehicle data');
         try { rmdir(dir2); } catch (e) { /* ignore */ }
