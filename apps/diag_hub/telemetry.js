@@ -81,6 +81,12 @@ class Telemetry {
     get(id) { return this.live[id] === undefined ? null : this.live[id]; }
     age(id) { return this.t[id] ? Date.now() - this.t[id] : Infinity; }
     fresh(id, ms) { return this.t[id] !== undefined && Date.now() - this.t[id] <= (ms || 5000); }
+    /** Forget a value the car itself marked invalid (255 = none), so it is not kept as fresh. */
+    clear(id) {
+        if (this.live[id] === undefined && this.t[id] === undefined) return;
+        delete this.live[id]; delete this.t[id];
+        this.onUpdate(id);
+    }
 
     _handle(iface, handlers) { return handlers; }
 
@@ -95,7 +101,10 @@ class Telemetry {
         const watch = (iface, handlers, opts) => {
             const wrapped = {};
             Object.keys(handlers).forEach((k) => { wrapped[k] = safe(iface.split('.').pop() + '.' + k, handlers[k]); });
-            watches.push(Promise.resolve(sig.watch(iface, '1', wrapped, log, opts)).then((s) => { if (s) this.subs.push(s); return s; }));
+            // an optional interface the unit lacks (no generated config / rejected watch) must not stop the others
+            watches.push(Promise.resolve().then(() => sig.watch(iface, '1', wrapped, log, opts))
+                .then((s) => { if (s) this.subs.push(s); return s; })
+                .catch((e) => { log.warn('signals ' + iface + ': ' + (e && e.message || e)); return { iface, error: String(e) }; }));
         };
 
         watch(CDS, {
@@ -105,8 +114,10 @@ class Telemetry {
                 put('oil', v ? sc({ k: 1, o: -48, bad: [255], lim: [-40, 170] }, v.temperatureEngineOilDrive) : null);
             },
             statusBattery2: (v) => {
-                const x = v && v.conditionBatteryChargingCondition;
-                put('batteryPct', M.isNum(Number(x)) && Number(x) >= 0 && Number(x) <= 100 ? Number(x) : null);
+                if (!v) return;
+                // 0..100 %; 255 = none. M.scaled keeps null/undefined out (Number(null) would turn into 0 %).
+                const pct = M.scaled(v.conditionBatteryChargingCondition, { lim: [0, 100] });
+                if (pct === null) this.clear('batteryPct'); else put('batteryPct', pct);
             },
             statusEngineStatus: (v) => {
                 const x = v && v.statusEngineRunDrive;
@@ -177,8 +188,14 @@ class Telemetry {
             ExteriorTemperature: (v) => put('ambient', v ? sc({ k: 0.5, o: -40, bad: [255], lim: [-50, 60] }, v.temperatureExterior) : null),
         });
 
+        // optional: most cars (including the G05 MGU here) have no BasicDataSet in their SOME/IP catalog;
+        // gearbox oil then comes from the EGS 0x18 read in main.js (DID 6000, else DA12).
         watch(BASIC, {
-            basicDataSet: (v) => put('gearbox', v ? sc({ k: 1, o: -48, bad: [255], lim: [-40, 160] }, v.valueTemperatureTransmissionOil) : null),
+            basicDataSet: (v) => {
+                if (!v) return;
+                const t = sc({ k: 1, o: -48, bad: [255], lim: [-40, 160] }, v.valueTemperatureTransmissionOil);
+                if (t === null) this.clear('gearbox'); else put('gearbox', t);
+            },
         });
 
         watch(VI, {

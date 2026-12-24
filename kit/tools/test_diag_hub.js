@@ -97,15 +97,18 @@ const { Recorder } = require(path.join(KIT, 'record'));
 const themes = require(path.join(KIT, 'themes'));
 const SPEC = JSON.parse(fs.readFileSync(path.join(APP, 'app.json'), 'utf8'));
 const realSetInterval = global.setInterval;
-global.setInterval = () => ({ unref() {} });
+let intervals = [];
+global.setInterval = (fn, ms) => { intervals.push({ fn, ms }); return { unref() {} }; };
 function mkdirp(d) { if (!fs.existsSync(d)) { mkdirp(path.dirname(d)); fs.mkdirSync(d); } }
 function rmdir(d) { if (!fs.existsSync(d)) return; fs.readdirSync(d).forEach((f) => { const p = path.join(d, f); if (fs.statSync(p).isDirectory()) rmdir(p); else fs.unlinkSync(p); }); fs.rmdirSync(d); }
-async function boot(dir, over) {
+async function boot(dir, over, opts) {
     delete require.cache[path.join(APP, 'main.js')];
     require(path.join(APP, 'main.js'));
+    intervals = [];
     const S = {}; SPEC.settings.forEach((s) => { S[s.key] = s.default; }); Object.assign(S, over || {});
     const clicks = {}, texts = []; let frame = null, last = null, tab = null;
     const widget = { active: false, fn: null, fps: 0, cells: {}, changes: [] };
+    const live = opts && opts.live;
     const ctx = {
         ui: {
             onClick(n, fn) { clicks[n] = fn; }, text() {}, image: async () => {}, onVisible() {}, onFocus() {},
@@ -119,7 +122,7 @@ async function boot(dir, over) {
         },
         settings: { get: (k) => S[k], set(k, v) { S[k] = v; }, onChange() {}, display: (k) => String(S[k]) },
         log: { info() {}, warn() {}, error() {}, debug() {} }, spec: SPEC, dataDir: dir,
-        signals: { watch: () => Promise.resolve({ available: false, shutdown: () => Promise.resolve() }), on() {}, onAvailable() {}, proxy: () => Promise.resolve({}), call: () => Promise.resolve({}) },
+        signals: live ? live.signals : { watch: () => Promise.resolve({ available: false, shutdown: () => Promise.resolve() }), on() {}, onAvailable() {}, proxy: () => Promise.resolve({}), call: () => Promise.resolve({}) },
         onTab(fn) { tab = fn; }, onPanic() {}, hideButton() {}, sheet() { return false; }, onTap() {}, onTouch() {}, onScroll() {}, onLayout() {}, controller: { grab() {}, onInput() {} },
         loop(n, fps, fn) { frame = fn; return { stop() {}, kick() {} }; },
         theme: () => themes.theme(S.theme || 'pulse'),
@@ -136,7 +139,7 @@ async function boot(dir, over) {
     const draw = async () => { texts.length = 0; await frame(); return texts.slice(); };
     const go = async (i) => { const r = tab(i); if (r && r.then) await r; };
     return {
-        draw, go, clicks, texts, S,
+        draw, go, clicks, texts, S, intervals, live,
         press: (n) => { assert(clicks[n], 'handler ' + n); const r = clicks[n](); return r && r.then ? r : null; },
         targets: () => last.targets.map((x) => x.key),
         runTarget: async (key) => { const tg = last.targets.find((x) => x.key === key); assert(tg, 'target ' + key + ' (have ' + last.targets.map((x) => x.key).join(',') + ')'); await tg.run(); },
@@ -153,6 +156,44 @@ function clean(t) {
     assert(t.length > 10, 'a page draws text');
     const bad = t.filter((s) => /NaN|undefined|Infinity|\[object /.test(s));
     assert(!bad.length, 'no NaN / undefined / Infinity on screen: ' + bad.slice(0, 8).join(' | '));
+}
+
+/** Fake car for the data-layer tests: SOME/IP handlers by interface + a TASU link whose UDS answers the test chooses. */
+function liveSignals(o) {
+    const opts = o || {}, absent = opts.absent || [], handlers = {}, subs = {}, calls = [];
+    const tasu = { listener: null, proxy: {}, available: false };
+    const answer = opts.answer || (() => [0x7F, 0x22, 0x31]);
+    const signals = {
+        watch(iface, instance, hs) {
+            if (absent.indexOf(iface) >= 0) {
+                if (opts.absentThrows) throw new Error('no SOME/IP config for ' + iface);
+                return Promise.reject(new Error('no SOME/IP config for ' + iface));
+            }
+            handlers[iface] = Object.assign(handlers[iface] || {}, hs);
+            subs[iface] = instance;
+            return Promise.resolve({ iface, available: true, shutdown: () => Promise.resolve() });
+        },
+        proxy() { return Promise.resolve(tasu.proxy); },
+        on(p, name, fn) { if (name === 'sendTasuResponse') tasu.listener = fn; return Promise.resolve(); },
+        onAvailable(p, fn) { fn(true); return Promise.resolve(); },
+        call(p, method, req) {
+            const target = req.targetAddress, sid = req.serviceID, data = Array.from(req.udsData || []);
+            calls.push({ target, sid, data });
+            const uds = answer(target, sid, data);
+            if (uds) {
+                const frame = [0, 0, 0, 0, 0, 0, target, 0, 0].concat(Array.from(uds));
+                Promise.resolve().then(() => { if (tasu.listener) tasu.listener({ udsResponse: frame, errorCode: 'NO_ERROR' }); });
+            }
+            return Promise.resolve('NO_ERROR');
+        },
+    };
+    return { signals, handlers, subs, calls, tasu };
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms || 0));
+const push = (ls, iface, field, v) => { assert(ls.handlers[iface] && ls.handlers[iface][field], 'no handler for ' + iface + '.' + field); ls.handlers[iface][field](v); };
+async function pollNow(b, ms) {
+    b.intervals.filter((x) => x.ms === 2500).forEach((x) => x.fn());
+    await wait(ms == null ? 450 : ms);
 }
 
 (async () => {
@@ -256,7 +297,164 @@ function clean(t) {
         assert(big2 && big2.w === 768 && big2.h === 512 && big2.d.some((x) => x > 0), 'big widget draws without vehicle data');
         try { rmdir(dir2); } catch (e) { /* ignore */ }
 
-        console.log('diag_hub: ' + allow.length + ' allowed requests, ' + deny.length + ' blocked, model checks, ' + 5 + ' pages rendered, widget big+small.');
+        /* ---------- 4. data-layer regressions: 12 V battery charge + gearbox oil temperature ---------- */
+        const realNow = Date.now;
+        let clock = 1790000000000;
+        Date.now = () => clock;
+        const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'diaghub-'));
+        let dir4 = null;
+        try {
+            const silentLog = { info() {}, warn() {}, error() {}, debug() {} };
+            // 4a. telemetry: real 0..100 only; null / 255 never becomes 0 % and 255 clears the old value;
+            //     an optional interface missing from the unit's catalog (watch rejects or throws) must not block the rest.
+            const { Telemetry } = require(path.join(APP, 'telemetry.js'));
+            const tl = liveSignals({ absent: ['de.bmw.infrastructure.analytics.BasicDataSet'] });
+            const tel = new Telemetry({ signals: tl.signals, log: silentLog, settings: { get() { return undefined; } } });
+            await tel.start();
+            assert.strictEqual(tl.subs['de.bmw.infotainment.vehicle.CDS'], '1', 'CDS watched on instance 1');
+            assert(!tl.subs['de.bmw.infrastructure.analytics.BasicDataSet'], 'absent BasicDataSet is not subscribed');
+            assert(tl.handlers['de.bmw.infotainment.vehicle.CDS'], 'CDS handlers are still registered');
+            push(tl, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 78 });
+            assert.strictEqual(tel.get('batteryPct'), 78);
+            push(tl, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 0 });
+            assert.strictEqual(tel.get('batteryPct'), 0, 'a real 0 % is kept');
+            push(tl, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 255 });
+            assert.strictEqual(tel.get('batteryPct'), null, '255 = none clears the old value');
+            push(tl, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 78 });
+            push(tl, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', null);
+            assert.strictEqual(tel.get('batteryPct'), 78, 'a null payload never turns into 0 %');
+            push(tl, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: null });
+            assert.strictEqual(tel.get('batteryPct'), null, 'null field clears instead of showing 0 %');
+            push(tl, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 101 });
+            assert.strictEqual(tel.get('batteryPct'), null, 'out-of-range 101 is not a charge');
+
+            const tl2 = liveSignals({});
+            const tel2 = new Telemetry({ signals: tl2.signals, log: silentLog, settings: { get() { return undefined; } } });
+            await tel2.start();
+            push(tl2, 'de.bmw.infrastructure.analytics.BasicDataSet', 'basicDataSet', { valueTemperatureTransmissionOil: 100 });
+            assert.strictEqual(tel2.get('gearbox'), 52, 'BasicDataSet oil: raw - 48');
+            push(tl2, 'de.bmw.infrastructure.analytics.BasicDataSet', 'basicDataSet', { valueTemperatureTransmissionOil: 10 });
+            assert.strictEqual(tel2.get('gearbox'), -38, 'BasicDataSet oil: 10 - 48');
+            push(tl2, 'de.bmw.infrastructure.analytics.BasicDataSet', 'basicDataSet', { valueTemperatureTransmissionOil: 1 });
+            assert.strictEqual(tel2.get('gearbox'), null, 'below -40 C is not plausible');
+            push(tl2, 'de.bmw.infrastructure.analytics.BasicDataSet', 'basicDataSet', { valueTemperatureTransmissionOil: 255 });
+            assert.strictEqual(tel2.get('gearbox'), null, '255 = none clears the gearbox value');
+
+            const tl3 = liveSignals({ absent: ['de.bmw.infrastructure.analytics.BasicDataSet'], absentThrows: true });
+            const tel3 = new Telemetry({ signals: tl3.signals, log: silentLog, settings: { get() { return undefined; } } });
+            await tel3.start();
+            assert(tl3.handlers['de.bmw.infotainment.vehicle.CDS'], 'a watch that throws synchronously must not stop the rest');
+            assert(tl3.subs['de.bmw.infotainment.vehicle.CDS'] === '1');
+
+            // 4b. real app: CDS.statusBattery2 is the charge and is sent on change only (kept 30 min);
+            //     gearbox comes from EGS 0x18 DID 6000 (deg C + 40); DME 56F0 -> NRC 31; DME 40AD is cell data, never %.
+            const ls = liveSignals({
+                absent: ['de.bmw.infrastructure.analytics.BasicDataSet'],
+                answer: (target, sid, data) => {
+                    if (sid === 0x22) {
+                        const did = (data[0] << 8) | data[1];
+                        if (target === 0x18 && did === 0x6000) return [0x62, 0x60, 0x00, 0x43];        // 0x43 - 40 = 27 C
+                        if (target === 0x18 && did === 0xDA12) return [0x7F, 0x22, 0x31];
+                        if (target === 0x12 && did === 0x56F0) return [0x7F, 0x22, 0x31];
+                        if (target === 0x12 && did === 0x40AD) return [0x62, 0x40, 0xAD, 0x3E, 0x05, 0x4E, 0x05, 0x4C, 0x05, 0x59, 0x05, 0x52, 0x05, 0x54, 0x05, 0x00, 0x01, 0x00, 0x0A, 0x00, 0x08, 0x00, 0x14, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00];
+                        return [0x7F, 0x22, 0x31];
+                    }
+                    if (sid === 0x01) return [0x7F, 0x01, 0x11];
+                    return [0x7F, sid, 0x11];
+                },
+            });
+            const b3 = await boot(dir3, { demo: 'off', autoScan: false }, { live: ls });
+            await wait(10);
+            push(ls, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 78 });
+            b3.widget.setActive(true); b3.widget.resetCells();
+            const wcell = (name) => b3.widget.cells['1:' + name] && b3.widget.cells['1:' + name].value;
+            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
+            assert.strictEqual(wcell('TimeRemaining'), 'Faults -- | 12V 78%', 'CDS statusBattery2 is the charge: ' + wcell('TimeRemaining'));
+            assert.strictEqual(wcell('TimeElapsed'), 'Gearbox --', 'gearbox starts empty without BasicDataSet');
+            await pollNow(b3);
+            const asked = (target, did) => ls.calls.some((c) => c.sid === 0x22 && c.target === target && ((c.data[0] << 8) | c.data[1]) === did);
+            assert(!asked(0x12, 0x40AD), 'DME 40AD must not be read/parsed as battery %');
+            assert(asked(0x18, 0x6000), 'EGS 6000 is read for gearbox oil');
+            assert(!asked(0x12, 0x56F0), 'DME 56F0 is not asked while the CDS charge is valid');
+            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
+            assert.strictEqual(wcell('TimeElapsed'), 'Gearbox 27C', 'EGS 6000: raw 0x43 - 40 = 27 C: ' + wcell('TimeElapsed'));
+            assert.strictEqual(wcell('TimeRemaining'), 'Faults -- | 12V 78%', 'the CDS charge stays: ' + wcell('TimeRemaining'));
+            // 25 s later: the on-change CDS charge is kept (not "--" after 15 s) and the fallback gearbox is refreshed
+            clock += 25000;
+            await pollNow(b3);
+            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
+            assert.strictEqual(wcell('TimeRemaining'), 'Faults -- | 12V 78%', 'CDS charge kept past 15 s');
+            assert.strictEqual(wcell('TimeElapsed'), 'Gearbox 27C', 'fallback gearbox refreshed');
+            // fallback freshness: still shown within 20 s, gone after 25 s without a read (a stale value is not shown as fresh), back after a poll
+            clock += 12000;
+            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
+            assert.strictEqual(wcell('TimeElapsed'), 'Gearbox 27C', 'fallback gearbox shown within its 20 s window');
+            clock += 13000;
+            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
+            assert.strictEqual(wcell('TimeElapsed'), 'Gearbox --', 'expired fallback gearbox is not shown as fresh');
+            await pollNow(b3);
+            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
+            assert.strictEqual(wcell('TimeElapsed'), 'Gearbox 27C', 'fallback brings the gearbox value back');
+            // 255 = none clears the charge at once; a 31-minute-old kept signal expires
+            push(ls, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 255 });
+            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
+            assert.strictEqual(wcell('TimeRemaining'), 'Faults -- | 12V --%', '255 clears the CDS charge');
+            push(ls, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 64 });
+            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
+            assert.strictEqual(wcell('TimeRemaining'), 'Faults -- | 12V 64%');
+            clock += 31 * 60000;
+            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
+            assert.strictEqual(wcell('TimeRemaining'), 'Faults -- | 12V --%', 'a 31-minute-old CDS signal is not fresh');
+            const big3 = await b3.widget.draw({ spawnId: 2, big: true, visible: true });
+            assert(big3 && big3.d.some((x) => x > 0), 'big widget draws with live data');
+            clean(await b3.draw());
+            await b3.go(3); clean(await b3.draw());
+
+            // 4c. other car: no CDS charge value; DME 56F0 signed % (84) fills it; EGS 6000 refused -> DA12 raw 0x78 = 72 C;
+            //     imperial widget converts C -> F; a later CDS value wins; signed-negative 56F0 is rejected (not 254 %).
+            dir4 = fs.mkdtempSync(path.join(os.tmpdir(), 'diaghub-'));
+            let socReply = [0x62, 0x56, 0xF0, 0x54];
+            const ls4 = liveSignals({
+                absent: ['de.bmw.infrastructure.analytics.BasicDataSet'],
+                answer: (target, sid, data) => {
+                    if (sid === 0x22) {
+                        const did = (data[0] << 8) | data[1];
+                        if (target === 0x12 && did === 0x56F0) return socReply;
+                        if (target === 0x18 && did === 0x6000) return [0x7F, 0x22, 0x31];
+                        if (target === 0x18 && did === 0xDA12) return [0x62, 0xDA, 0x12, 0x78];      // 120 - 48 = 72 C
+                        return [0x7F, 0x22, 0x31];
+                    }
+                    if (sid === 0x01) return [0x7F, 0x01, 0x11];
+                    return [0x7F, sid, 0x11];
+                },
+            });
+            const b4 = await boot(dir4, { demo: 'off', autoScan: false, units: 'imperial' }, { live: ls4 });
+            await wait(10);
+            b4.widget.setActive(true); b4.widget.resetCells();
+            const c4 = (name) => b4.widget.cells['1:' + name] && b4.widget.cells['1:' + name].value;
+            await pollNow(b4);
+            await b4.widget.draw({ spawnId: 1, big: false, visible: true });
+            assert.strictEqual(c4('TimeRemaining'), 'Faults -- | 12V 84%', '56F0 signed % fallback: ' + c4('TimeRemaining'));
+            assert.strictEqual(c4('TimeElapsed'), 'Gearbox 162F', 'DA12 72 C -> 162 F: ' + c4('TimeElapsed'));
+            assert.strictEqual(c4('ProgressbarVisible'), true);
+            assert.strictEqual(c4('Progress'), 0.84, 'battery progress: ' + c4('Progress'));
+            push(ls4, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 77 });
+            await b4.widget.draw({ spawnId: 1, big: false, visible: true });
+            assert.strictEqual(c4('TimeRemaining'), 'Faults -- | 12V 77%', 'fresh CDS charge wins over fallback: ' + c4('TimeRemaining'));
+            clock += 25000;
+            push(ls4, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 255 });
+            socReply = [0x62, 0x56, 0xF0, 0xFE];       // -2 signed
+            await pollNow(b4);
+            await b4.widget.draw({ spawnId: 1, big: false, visible: true });
+            assert.strictEqual(c4('TimeRemaining'), 'Faults -- | 12V --%', 'signed -2 from 56F0 is rejected, not 254 %: ' + c4('TimeRemaining'));
+            assert.strictEqual(c4('TimeElapsed'), 'Gearbox 162F', 'gearbox refreshed on the same poll');
+        } finally {
+            Date.now = realNow;
+            try { rmdir(dir3); } catch (e) { /* ignore */ }
+            if (dir4) try { rmdir(dir4); } catch (e) { /* ignore */ }
+        }
+
+        console.log('diag_hub: ' + allow.length + ' allowed requests, ' + deny.length + ' blocked, model checks, ' + 5 + ' pages rendered, widget big+small, battery/gearbox data-layer regressions.');
         console.log('M Vitals / Pulse Diagnostics read-only checks passed.');
     } finally {
         Module._load = load; global.setInterval = realSetInterval;
