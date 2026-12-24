@@ -986,13 +986,13 @@ mgu.run({
             };
         }
         function widgetCells(inst, data) {
-            const cells = !inst.big ? Widget.smallCells(data) : {
-                Title: ['', 'Text'], TextRecordings: ['', 'Text'], TextCam: ['', 'Text'], TimeElapsed: ['', 'Text'], TimeRemaining: ['', 'Text'],
-                ProgressbarVisible: [false, 'Bool'], Progress: [0, 'Float'],
+            // BasicWidget layout (BackgroundImage_Big / BackgroundImage_Small, no mask): the picture
+            // carries all the content on both sizes, so the layout's text cells stay empty and its
+            // native background is off; our full-bleed opaque panel in widget.js replaces it.
+            const cells = {
+                Title: ['', 'Text'], InfoText1strow: ['', 'Text'], InfoText2ndtrow: ['', 'Text'], InfoText3rdrow: ['', 'Text'],
+                background: [false, 'Bool'],
             };
-            // Switch off the layout's native widget background/scrim: it darkened the picture on
-            // the car. Our own full-bleed panel in widget.js replaces it (same idea as GIF Home).
-            cells.background = [false, 'Bool'];
             const prev = wtext[inst.spawnId] || (wtext[inst.spawnId] = {});
             Object.keys(cells).forEach((k) => {
                 const v = JSON.stringify(cells[k][0]);
@@ -1007,7 +1007,7 @@ mgu.run({
             wlast[inst.spawnId] = Date.now();
             const data = widgetData();
             widgetCells(inst, data);
-            if (!inst.big) return null;
+            // both sizes are pictures: the kit writes them to startWidget.image (big) or imageSmall (small)
             const sw = ctx.spec.startWidget || {}, size = sw.size || [384, 256];
             const w = size[0], h = size[1], scale = sw.scale || 1, key = w + 'x' + h + '@' + scale;
             const cv = (wcan[key] || (wcan[key] = new ScaledCanvas(w, h, scale))).clear([0, 0, 0, 0]);

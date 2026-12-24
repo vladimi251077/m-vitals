@@ -528,6 +528,20 @@ class Widget {
         this._tap = [];
         this.timing = { png: 0, push: 0 };
     }
+    /**
+     * The picture cell for one placed widget. app.json "image" is the big size (Drive Recorder:
+     * BackgroundImage1; BasicWidget: BackgroundImage_Big). "imageSmall" is the small size when that
+     * layout has a picture there (BasicWidget: BackgroundImage_Small).
+     */
+    _pictureCell(spawnId) {
+        const spec = this.spec || {};
+        const spawned = this.comp && this.comp.spawnedInstances;
+        if (spawned) {
+            const inst = spawned[spawnId] || spawned[String(spawnId)];
+            if (inst && inst.widgetSize === 1 && spec.imageSmall) return spec.imageSmall;
+        }
+        return spec.image || 'BackgroundImage1';
+    }
     get ready() { return !!this.comp; }
     /** Placed widgets: [{ spawnId, big, visible }]. */
     instances() {
@@ -590,7 +604,7 @@ class Widget {
     image(spawnId, img) {
         const st = this._img[spawnId] || (this._img[spawnId] = { n: 0, live: [], busy: null, next: null });
         if (st.busy) { st.next = img; return st.busy; }
-        const cell = this.spec.image || 'BackgroundImage1';
+        const cell = this._pictureCell(spawnId);
         const run = async (frame) => {
             if (!this.comp) return;
             const px = Buffer.from(frame.d.buffer, frame.d.byteOffset, frame.d.length);

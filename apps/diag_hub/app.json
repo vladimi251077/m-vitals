@@ -95,18 +95,20 @@
     }
   },
   "startWidget": {
-    "comment": "Home-screen widget, as BMW's Drive Recorder / Live Data widget: the big widget draws its own full-bleed opaque picture into BackgroundImage1 (384x256 logical, 2x pixels); the small widget uses the layout's text lines and progress bar. The layout's native 'background' cell is off (as GIF Home's 'native background off' mode): it added a dark scrim on the car; our own bright panel replaces it. Content stays inside the HMI's cropped/faded edges (safe margins).",
+    "comment": "Home-screen widget on BMW's LT_Table_BasicWidget layout (stock common/widget/generated/Spec_MainMenuWidgets.pbw, as G's Dash): BackgroundImage_Big and BackgroundImage_Small feed LT_Label_WidgetBackground, a full-widget picture with NO mask and no shadow_content pass. The Drive Recorder layout (LT_Table_OnlineApps_DriveRecorderWidget) draws BackgroundImage1 through LT_Label_WidgetBackgroundMask / shadow_content, the dark edge that no cell can switch off; that template is not used here. Both widget sizes draw a full-bleed opaque picture (384x256 logical at 2x pixels); the layout's text cells stay empty and the native background is off. Content stays inside safe margins until this layout's cropping is checked on the car.",
     "name": "Pulse",
-    "layout": "LT_Table_OnlineApps_DriveRecorderWidget",
-    "image": "BackgroundImage1",
+    "layout": "LT_Table_BasicWidget",
+    "image": "BackgroundImage_Big",
+    "imageSmall": "BackgroundImage_Small",
     "scale": 2,
     "size": [384, 256],
     "safe": [0.09, 0.10],
     "cells": {
-      "ErrorInfo": [false, "Bool"],
-      "background": [false, "Bool"],
-      "ProgressbarVisible": [false, "Bool"],
-      "TextRecordings": ["", "Text"]
+      "Title": ["", "Text"],
+      "InfoText1strow": ["", "Text"],
+      "InfoText2ndtrow": ["", "Text"],
+      "InfoText3rdrow": ["", "Text"],
+      "background": [false, "Bool"]
     }
   },
   "screens": [
