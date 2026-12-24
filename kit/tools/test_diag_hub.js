@@ -375,52 +375,55 @@ async function pollNow(b, ms) {
             const b3 = await boot(dir3, { demo: 'off', autoScan: false }, { live: ls });
             await wait(10);
             push(ls, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 78 });
+            // The small widget is a picture on the BasicWidget layout now, so the value checks go through
+            // the app's own pages (the same val()/fresh() data path as widgetData); the widget picture
+            // itself is checked below as an image.
+            const batteryText = async () => {
+                const t = await b3.draw(); const i = t.indexOf('АКБ 12 В');
+                assert(i >= 0, 'overview battery tile label'); return t[i + 1];
+            };
+            const gearboxText = async () => {
+                const t = await b3.draw(); const i = t.indexOf('Масло АКПП');
+                assert(i >= 0, 'systems gearbox row'); return t[i + 1];
+            };
+            assert.strictEqual(await batteryText(), '78', 'CDS statusBattery2 is the charge: overview shows 78');
             b3.widget.setActive(true); b3.widget.resetCells();
-            const wcell = (name) => b3.widget.cells['1:' + name] && b3.widget.cells['1:' + name].value;
-            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
-            assert.strictEqual(wcell('TimeRemaining'), 'Faults -- | 12V 78%', 'CDS statusBattery2 is the charge: ' + wcell('TimeRemaining'));
-            assert.strictEqual(wcell('TimeElapsed'), 'Gearbox --', 'gearbox starts empty without BasicDataSet');
+            const w0 = await b3.widget.draw({ spawnId: 1, big: false, visible: true });
+            assert(w0 && w0.d.some((x) => x > 0), 'small widget picture draws with live data');
             await pollNow(b3);
             const asked = (target, did) => ls.calls.some((c) => c.sid === 0x22 && c.target === target && ((c.data[0] << 8) | c.data[1]) === did);
             assert(!asked(0x12, 0x40AD), 'DME 40AD must not be read/parsed as battery %');
             assert(asked(0x18, 0x6000), 'EGS 6000 is read for gearbox oil');
             assert(!asked(0x12, 0x56F0), 'DME 56F0 is not asked while the CDS charge is valid');
-            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
-            assert.strictEqual(wcell('TimeElapsed'), 'Gearbox 27C', 'EGS 6000: raw 0x43 - 40 = 27 C: ' + wcell('TimeElapsed'));
-            assert.strictEqual(wcell('TimeRemaining'), 'Faults -- | 12V 78%', 'the CDS charge stays: ' + wcell('TimeRemaining'));
+            await b3.go(3);
+            assert.strictEqual(await gearboxText(), '27 °C', 'EGS 6000: raw 0x43 - 40 = 27 C');
             // 25 s later: the on-change CDS charge is kept (not "--" after 15 s) and the fallback gearbox is refreshed
             clock += 25000;
             await pollNow(b3);
-            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
-            assert.strictEqual(wcell('TimeRemaining'), 'Faults -- | 12V 78%', 'CDS charge kept past 15 s');
-            assert.strictEqual(wcell('TimeElapsed'), 'Gearbox 27C', 'fallback gearbox refreshed');
+            assert.strictEqual(await gearboxText(), '27 °C', 'fallback gearbox refreshed');
             // fallback freshness: still shown within 20 s, gone after 25 s without a read (a stale value is not shown as fresh), back after a poll
             clock += 12000;
-            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
-            assert.strictEqual(wcell('TimeElapsed'), 'Gearbox 27C', 'fallback gearbox shown within its 20 s window');
+            assert.strictEqual(await gearboxText(), '27 °C', 'fallback gearbox shown within its 20 s window');
             clock += 13000;
-            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
-            assert.strictEqual(wcell('TimeElapsed'), 'Gearbox --', 'expired fallback gearbox is not shown as fresh');
+            assert.strictEqual(await gearboxText(), '-- °C', 'expired fallback gearbox is not shown as fresh');
             await pollNow(b3);
-            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
-            assert.strictEqual(wcell('TimeElapsed'), 'Gearbox 27C', 'fallback brings the gearbox value back');
+            assert.strictEqual(await gearboxText(), '27 °C', 'fallback brings the gearbox value back');
+            await b3.go(0);
+            assert.strictEqual(await batteryText(), '78', 'CDS charge kept past 15 s');
             // 255 = none clears the charge at once; a 31-minute-old kept signal expires
             push(ls, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 255 });
-            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
-            assert.strictEqual(wcell('TimeRemaining'), 'Faults -- | 12V --%', '255 clears the CDS charge');
+            assert.strictEqual(await batteryText(), '--', '255 clears the CDS charge');
             push(ls, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 64 });
-            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
-            assert.strictEqual(wcell('TimeRemaining'), 'Faults -- | 12V 64%');
+            assert.strictEqual(await batteryText(), '64', '64 % is shown again');
             clock += 31 * 60000;
-            await b3.widget.draw({ spawnId: 1, big: false, visible: true });
-            assert.strictEqual(wcell('TimeRemaining'), 'Faults -- | 12V --%', 'a 31-minute-old CDS signal is not fresh');
+            assert.strictEqual(await batteryText(), '--', 'a 31-minute-old CDS signal is not fresh');
             const big3 = await b3.widget.draw({ spawnId: 2, big: true, visible: true });
             assert(big3 && big3.d.some((x) => x > 0), 'big widget draws with live data');
             clean(await b3.draw());
             await b3.go(3); clean(await b3.draw());
 
             // 4c. other car: no CDS charge value; DME 56F0 signed % (84) fills it; EGS 6000 refused -> DA12 raw 0x78 = 72 C;
-            //     imperial widget converts C -> F; a later CDS value wins; signed-negative 56F0 is rejected (not 254 %).
+            //     imperial units convert C -> F on the page; a later CDS value wins; signed-negative 56F0 is rejected (not 254 %).
             dir4 = fs.mkdtempSync(path.join(os.tmpdir(), 'diaghub-'));
             let socReply = [0x62, 0x56, 0xF0, 0x54];
             const ls4 = liveSignals({
@@ -439,24 +442,31 @@ async function pollNow(b, ms) {
             });
             const b4 = await boot(dir4, { demo: 'off', autoScan: false, units: 'imperial' }, { live: ls4 });
             await wait(10);
+            const battery4 = async () => {
+                const t = await b4.draw(); const i = t.indexOf('АКБ 12 В');
+                assert(i >= 0, 'overview battery tile label'); return t[i + 1];
+            };
+            const gearbox4 = async () => {
+                const t = await b4.draw(); const i = t.indexOf('Масло АКПП');
+                assert(i >= 0, 'systems gearbox row'); return t[i + 1];
+            };
             b4.widget.setActive(true); b4.widget.resetCells();
-            const c4 = (name) => b4.widget.cells['1:' + name] && b4.widget.cells['1:' + name].value;
             await pollNow(b4);
-            await b4.widget.draw({ spawnId: 1, big: false, visible: true });
-            assert.strictEqual(c4('TimeRemaining'), 'Faults -- | 12V 84%', '56F0 signed % fallback: ' + c4('TimeRemaining'));
-            assert.strictEqual(c4('TimeElapsed'), 'Gearbox 162F', 'DA12 72 C -> 162 F: ' + c4('TimeElapsed'));
-            assert.strictEqual(c4('ProgressbarVisible'), true);
-            assert.strictEqual(c4('Progress'), 0.84, 'battery progress: ' + c4('Progress'));
+            assert.strictEqual(await battery4(), '84', '56F0 signed % fallback: 84');
+            const w4 = await b4.widget.draw({ spawnId: 1, big: false, visible: true });
+            assert(w4 && w4.d.some((x) => x > 0), 'small widget picture draws with fallback data');
+            await b4.go(3);
+            assert.strictEqual(await gearbox4(), '162 °F', 'DA12 72 C -> 162 F');
+            await b4.go(0);
             push(ls4, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 77 });
-            await b4.widget.draw({ spawnId: 1, big: false, visible: true });
-            assert.strictEqual(c4('TimeRemaining'), 'Faults -- | 12V 77%', 'fresh CDS charge wins over fallback: ' + c4('TimeRemaining'));
+            assert.strictEqual(await battery4(), '77', 'fresh CDS charge wins over fallback');
             clock += 25000;
             push(ls4, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 255 });
             socReply = [0x62, 0x56, 0xF0, 0xFE];       // -2 signed
             await pollNow(b4);
-            await b4.widget.draw({ spawnId: 1, big: false, visible: true });
-            assert.strictEqual(c4('TimeRemaining'), 'Faults -- | 12V --%', 'signed -2 from 56F0 is rejected, not 254 %: ' + c4('TimeRemaining'));
-            assert.strictEqual(c4('TimeElapsed'), 'Gearbox 162F', 'gearbox refreshed on the same poll');
+            assert.strictEqual(await battery4(), '--', 'signed -2 from 56F0 is rejected, not 254 %');
+            await b4.go(3);
+            assert.strictEqual(await gearbox4(), '162 °F', 'gearbox refreshed on the same poll');
         } finally {
             Date.now = realNow;
             try { rmdir(dir3); } catch (e) { /* ignore */ }
