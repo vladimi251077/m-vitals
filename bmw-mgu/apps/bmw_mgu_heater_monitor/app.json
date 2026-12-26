@@ -1,0 +1,17 @@
+{
+  "id":"bmw_mgu_heater_monitor",
+  "title":"BMW · Webasto Monitor (стенд)",
+  "description":"Монитор отопителя и контура ОЖ. Только чтение штатных подтверждённых сигналов. Демо отдельно.",
+  "version":"0.1.0",
+  "vendor":"BMW-MGU",
+  "mguHmi":["ID7"],
+  "loggingId":"BMHM",
+  "iconGlyph":"HEAT",
+  "requires":{"idrive7-renderd":"2.1.18","mgu-inputgate":"1.1.0"},
+  "screens":[{"name":"MAIN","kind":"canvas","title":"Webasto · монитор","buttons":[["BTN_1","BMW"],["BTN_2","Демо"],["BTN_3","Этап демо"]]}],
+  "settings":[{"key":"layout","label":"Экран","type":"choice","default":"full","options":[["full","Полный экран"],["standard","Стандартный"]]}],
+  "signals":{
+    "de.bmw.infotainment.vehicle.CDS":{"_optional":"Проверенные в исходниках Winter Health поля температуры двигателя и SOC","statusEngineTemperature":"rs","statusBattery2":"rs"},
+    "de.bmw.infrastructure.EnvironmentalInformation":{"_optional":"Наружная температура","ExteriorTemperature":"rs"}
+  }
+}
