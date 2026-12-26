@@ -2,14 +2,35 @@
 const mgu=require('./kit/mgu');
 const ui=require('./surface');
 const model=require('./heater-model');
+const {ReadOnlyDiag}=require('./kit/readonly-diag');
+const {fromValue,powerOn}=require('./kit/condition');
+const {session}=require('./read-session');
+const {display}=require('./heater-status');
 const {colors,card,text}=ui;
 const warm='#ffaf69', cool='#63bde4', ink='#e7f2ff', muted='#8297a9', grey='#3d5164';
 function create(ctx,redraw) {
   let demo=false,stage=2,phase=0,prior='',lastRender=0,visible=ctx.ui.isVisible('MAIN'),subsession=null;
   const data=model.store(Date.now);
+  let speed=null,speedAt=0,carState=null,carAt=0,power=false,powerAt=0;
+  const now=Date.now;
+  const allowed=()=>visible&&!demo&&speed===0&&now()-speedAt<=6500&&(carState===5||carState===7)&&now()-carAt<=12000&&power===true&&now()-powerAt<=12000;
+  const monitor=session({now,allowed,createLink:async()=>{
+    const restricted=Object.assign({},ctx.signals,{call(proxy,method,params,timeout){
+      const bytes=params&&params.udsData;
+      if(!monitor.isEnabled()||!allowed()||method!=='sendTasuRequest'||!params||params.targetAddress!==0x78||params.serviceID!==0x22||params.subroutineID!==0||params.udsDataLength!==2||!bytes||bytes.length!==2||bytes[0]!==0xd8||bytes[1]!==0xcc)throw new Error('Heater status only; stopped or unsupported request');
+      return ctx.signals.call(proxy,method,params,timeout);
+    }});
+    const r=new ReadOnlyDiag(restricted,ctx.log,{gapMs:1000,silentAfter:2});await r.init();return r;
+  }});
+  function guard(){if(monitor.isEnabled()&&!allowed())monitor.stop('Пауза: стоянка не подтверждена');}
+  const safety=[
+    ['de.bmw.infotainment.vehicle.Vehicle2','1',{statusCarSpeed2(v){const x=v&&v.speedVehicleCentreOfGravity;speed=Number.isInteger(x)&&x>=0&&x<65535?x:null;speedAt=now();guard();}}],
+    ['de.bmw.infrastructure.VehicleCondition','1',{VehicleCondition(v){carState=fromValue(v,true);carAt=now();guard();},vehicleConditionNoCrc(v){carState=fromValue(v,true);carAt=now();guard();}}],
+    ['de.bmw.infotainment.lifecycle.lifecycle.Lifecycle','Front',{powerStateDetailed(v){power=powerOn(v)===true;powerAt=now();guard();}}]
+  ];
   function close(){
     const old=subsession;subsession=null;
-    data.clear();
+    data.clear(); speed=null;speedAt=0;carState=null;carAt=0;power=false;powerAt=0;monitor.stop();
     if(old)old.subs.forEach(x=>{if(x&&x.shutdown)Promise.resolve(x.shutdown()).catch(()=>{});});
   }
   function sync(){
@@ -24,10 +45,16 @@ function create(ctx,redraw) {
         else run.subs.push(x);
       }).catch(()=>{});
     });
+    safety.forEach(([iface,instance,fields])=>{
+      const handlers={};Object.keys(fields).forEach(f=>handlers[f]=v=>{if(subsession===run)fields[f](v);});
+      Promise.resolve(ctx.signals.watch(iface,instance,handlers,ctx.log,{pollMs:3000})).then(x=>{
+        if(subsession!==run){if(x&&x.shutdown)Promise.resolve(x.shutdown()).catch(()=>{});}else run.subs.push(x);
+      }).catch(()=>{});
+    });
   }
   ctx.ui.onVisible((name,value)=>{if(name==='MAIN'){visible=value===true;sync();}});
   sync();
-  const current=()=>demo?model.stages[stage]:data.snapshot();
+  const current=()=>demo?model.stages[stage]:Object.assign(data.snapshot(),display(monitor.snapshot()));
   function field(cv,label,value,x,y,unit,col) {
     text(cv,label,x,y,17,muted);
     text(cv,value==null?'—':String(value)+(unit||''),x,y+27,24,col||ink,{font:'bold'});
@@ -51,7 +78,7 @@ function create(ctx,redraw) {
     text(cv,sub,x+w/2,y+53,19,col||muted,{align:'center'});
   }
   function draw(cv){
-    const s=current(),cabin=model.flowAllowed(s,'Cabin'),engine=model.flowAllowed(s,'Engine');
+    const s=current(),cabin=demo?model.flowAllowed(s,'Cabin'):s.pumpPct>0&&s.valvePct===100,engine=demo?model.flowAllowed(s,'Engine'):s.pumpPct>0&&s.valvePct===0;
     card(cv,24,128,1000,308);card(cv,1040,128,536,308);
     // Functional schematic, not a workshop plumbing drawing; no inferred real movement.
     text(cv,'УСЛОВНАЯ СХЕМА КОНТУРА',42,154,17,muted);
@@ -65,37 +92,37 @@ function create(ctx,redraw) {
     pipe(cv,[[980,333],[980,389],[114,389],[114,290]],cabin||engine,cool);
     box(cv,58,200,124,90,'WEBASTO',t,s.heaterTemp==null?grey:warm);
     text(cv,state,194,315,17,s.heaterState==null?muted:warm,{align:'center'});
-    cv.circle(337,214,31,'#1c2b3a');cv.arc(337,214,29,31,0,360,s.pumpFeedback==='Работает'?cool:grey);
-    for(let j=0;j<3;j++){const a=j*Math.PI*2/3+(s.pumpFeedback==='Работает'?phase/12:0);cv.line(337,214,337+20*Math.cos(a),214+20*Math.sin(a),6,cabin||engine?cool:grey);}
+    cv.circle(337,214,31,'#1c2b3a');cv.arc(337,214,29,31,0,360,(s.pumpFeedback==='Работает'||s.pumpPct>0)?cool:grey);
+    for(let j=0;j<3;j++){const a=j*Math.PI*2/3+((s.pumpFeedback==='Работает'||s.pumpPct>0)?phase/12:0);cv.line(337,214,337+20*Math.cos(a),214+20*Math.sin(a),6,cabin||engine?cool:grey);}
     text(cv,'НАСОС',337,177,17,ink,{align:'center'});
     text(cv,s.pumpFeedback==null?'Нет данных':s.pumpFeedback,337,266,16,muted,{align:'center'});
     cv.circle(536,254,31,'#1c2b3a');cv.arc(536,254,28,30,0,360,s.valveFeedback&&s.valveFeedback!=='Неизвестно'?warm:grey);
-    if(s.valveFeedback==='Салон')cv.line(518,270,553,237,6,warm);
-    else if(s.valveFeedback==='Двигатель')cv.line(518,237,553,270,6,warm);
+    if(s.valveFeedback==='Салон'||s.valvePct===100)cv.line(518,270,553,237,6,warm);
+    else if(s.valveFeedback==='Двигатель'||s.valvePct===0)cv.line(518,237,553,270,6,warm);
     else text(cv,'?',536,264,29,muted,{align:'center'});
     text(cv,'КЛАПАН',536,210,17,ink,{align:'center'});
-    text(cv,'Факт: '+(s.valveFeedback||'нет данных'),536,303,16,muted,{align:'center'});
-    box(cv,792,175,130,61,'САЛОН',cabin?'Поток':s.flowCabin===false?'Нет потока':'Нет данных',cabin?warm:grey);
-    box(cv,792,302,130,61,'ДВИГАТЕЛЬ',s.coolant==null?'—':s.coolant+' °C',engine?warm:muted);
-    text(cv,'Поток показывается только по данным о циркуляции',42,418,16,muted);
+    text(cv,'Статус: '+(s.valveFeedback||'нет данных'),536,303,16,muted,{align:'center'});
+    box(cv,792,175,130,61,'МАЛЫЙ',cabin?'Схема':s.flowCabin===false?'Неактивен':'Нет данных',cabin?warm:grey);
+    box(cv,792,302,130,61,'БОЛЬШОЙ',s.coolant==null?'—':s.coolant+' °C',engine?warm:muted);
+    text(cv,demo?'Демо: условный поток':'Анимация по статусу IHKA; фактический поток не измерен',42,418,16,muted);
     field(cv,'НАРУЖНЫЙ ВОЗДУХ',s.outside,1060,156,' °C',cool);
     field(cv,'ОЖ ДВИГАТЕЛЯ',s.coolant,1320,156,' °C',warm);
     field(cv,'ЗАРЯД АКБ',s.soc,1060,219,' %',cool);
-    field(cv,'НАПРЯЖЕНИЕ',s.voltage,1320,219,' В',cool);
-    field(cv,'ВХОД / ВЫХОД ОЖ',s.inlet==null||s.outlet==null?null:s.inlet+' / '+s.outlet,1060,282,' °C',warm);
-    field(cv,'КЛАПАН · КОМАНДА',s.valveCommand,1320,282,'',warm);
-    text(cv,'Насос: команда '+(s.pumpCommand||'—')+' · факт '+(s.pumpFeedback||'—'),1060,358,18,ink);
-    text(cv,'Запрет: '+(s.inhibit==null?'нет данных':s.inhibit),1060,394,19,muted);
+    field(cv,'ПИТАНИЕ ОТОПИТЕЛЯ',s.voltage,1320,219,' В',cool);
+    field(cv,'МОЩНОСТЬ НАГРЕВА',demo?null:s.powerPct,1060,282,' %',warm);
+    field(cv,'КЛАПАН · СТАТУС',demo?s.valveCommand:s.valvePct,1320,282,demo?'':' %',warm);
+    text(cv,'Насос: '+(s.pumpFeedback||'—')+' · вент.: '+(s.blowerRpm==null?'—':s.blowerRpm+' об/мин'),1060,358,18,ink);
+    text(cv,'Фаза: '+(s.heaterCode==null?'—':'0x'+s.heaterCode.toString(16).toUpperCase())+' · '+(s.inhibit==null?'причина запрета неизвестна':s.inhibit),1060,394,17,muted);
   }
   return {
     title:'BMW · Webasto Monitor',
-    status:()=>demo?'ДЕМО · '+model.stages[stage].label+' · значения симулированы, авто не управляется':'BMW · только чтение · серое / «—» = нет свежих данных',
+    status:()=>demo?'ДЕМО · '+model.stages[stage].label+' · значения симулированы, авто не управляется':'BMW · '+monitor.status()+' · серое / «—» = нет данных',
     actions:()=>[
-      {label:'BMW — чтение',run(){demo=false;sync();}},
+      {label:monitor.isEnabled()?'Стоп IHKA':'Читать IHKA',run(){if(demo){demo=false;sync();return;}if(monitor.isEnabled())monitor.stop();else monitor.start();}},
       {label:'Демо (стенд)',run(){demo=true;stage=2;sync();}},
       {label:demo?'Этап: '+model.stages[stage].label:'Этап демо',run(){if(demo)stage=(stage+1)%model.stages.length;}}
     ],
-    tick(){const t=Date.now();if(t-lastRender<200)return false;lastRender=t;phase=(phase+8)%300;const s=current(),key=JSON.stringify(s);if(key===prior&&!model.flowAllowed(s,'Cabin')&&!model.flowAllowed(s,'Engine'))return false;prior=key;return true;},
+    tick(){const t=Date.now();if(t-lastRender<200)return false;lastRender=t;phase=(phase+8)%300;if(!demo)monitor.poll();const s=current(),key=JSON.stringify([s,monitor.status()]);if(key===prior&&!model.flowAllowed(s,'Cabin')&&!model.flowAllowed(s,'Engine')&&!(s.pumpPct>0&&(s.valvePct===0||s.valvePct===100)))return false;prior=key;return true;},
     draw
   };
 }

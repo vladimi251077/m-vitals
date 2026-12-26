@@ -17,12 +17,12 @@ assert.equal(model.flowAllowed(model.stages[4],'Cabin'),false);assert.equal(mode
 store.handlers.statusEngineTemperature({temperatureEngineDrive:255});assert.equal(store.snapshot().coolant,null);
 now+=22001;assert.equal(store.snapshot().soc,null);
 console.log('PASS model: scaling, stale/invalid, no unconfirmed heater values, no invented flow, demo separate');
-let frame,visibleHandler, watchers=[],closed=0;
+let frame,visibleHandler, watchers=[],closed=0,diagWatchers=[],requests=[],onResponse;
 const fake={
  async watch(iface,instance,handlers,_log,opts){
-  assert.ok(model.sources.some(s=>s[0]===iface&&s[1]===instance));assert.equal(opts.pollMs,9000);
+  assert.ok(model.sources.some(s=>s[0]===iface&&s[1]===instance)||['de.bmw.infotainment.vehicle.Vehicle2','de.bmw.infrastructure.VehicleCondition','de.bmw.infotainment.lifecycle.lifecycle.Lifecycle'].includes(iface));if(!opts){diagWatchers.push(handlers);return{available:true,shutdown(){}};} assert.ok([3000,9000].includes(opts.pollMs));
   watchers.push(handlers);return{available:true,shutdown(){closed++;}};
- }
+ },async proxy(iface,inst){assert.equal(iface,'com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu');return{};},async on(p,event,cb){assert.equal(event,'sendTasuResponse');onResponse=cb;},async onAvailable(p,cb){cb(true);},async call(p,method,params){assert.equal(method,'sendTasuRequest');assert.equal(params.targetAddress,0x78);assert.equal(params.serviceID,0x22);assert.deepEqual(Array.from(params.udsData),[0xd8,0xcc]);requests.push(params);const header=Buffer.alloc(9);header[6]=0x78;onResponse({errorCode:'NO_ERROR',udsResponse:Buffer.concat([header,Buffer.from('62d8cc710000804400000000000000','hex')])});return 'NO_ERROR';}
 };
 const quiet={info(){},warn(){},error:console.error,debug(){}};
 const hu=headUnit(path.resolve('dist/bmw_mgu_heater_monitor'),{dataDir:qa,log:quiet,fresh:true,image(_n,img){frame=Buffer.isBuffer(img)?img:img.png();}});
@@ -33,13 +33,16 @@ hu.ctx.ui.onVisible=fn=>{visibleHandler=fn;};
 const flush=()=>new Promise(r=>setImmediate(r));
 async function main(){
  hu.start();await flush();await hu.loopFn();
- assert.equal(watchers.length,2);
- fs.writeFileSync(path.join(qa,'live-no-data.png'),frame);
+ assert.equal(watchers.length,5);
+ fs.writeFileSync(path.join(qa,'live-no-data.png'),frame); await hu.handlers.BTN_1();await flush();assert.equal(watchers.length,5);assert.equal(requests.length,0); // no speed/state/power, cannot start
  watchers[0].statusEngineTemperature({temperatureEngineDrive:83});
  watchers[0].statusBattery2({conditionBatteryChargingCondition:82});
  watchers[1].ExteriorTemperature({temperatureExterior:60});
  await new Promise(r=>setTimeout(r,220));await hu.loopFn();
  fs.writeFileSync(path.join(qa,'live-confirmed-signals-mock.png'),frame);
+ watchers[2].statusCarSpeed2({speedVehicleCentreOfGravity:0});watchers[3].VehicleCondition({statusConditionVehicle:7});watchers[4].powerStateDetailed({powerStateDetailed:'FULL_ON_USER_ON'});
+ await hu.handlers.BTN_1();await new Promise(r=>setTimeout(r,220));await hu.loopFn();await flush();await flush();await new Promise(r=>setTimeout(r,220));await hu.loopFn();assert.equal(requests.length,1);fs.writeFileSync(path.join(qa,'synthetic-ihka-response-replay.png'),frame);
+ watchers[2].statusCarSpeed2({speedVehicleCentreOfGravity:1});await new Promise(r=>setTimeout(r,220));await hu.loopFn();assert.equal(requests.length,1);
  await hu.handlers.BTN_2();await flush();
  const before=Buffer.from(frame);fs.writeFileSync(path.join(qa,'demo-burning.png'),frame);
  await new Promise(r=>setTimeout(r,220));await hu.loopFn();
@@ -48,11 +51,11 @@ async function main(){
  for(let k=0;k<12;k++){await new Promise(r=>setTimeout(r,220));await hu.loopFn();fs.writeFileSync(path.join(qa,'anim-'+String(k).padStart(2,'0')+'.png'),frame);}
  await hu.handlers.BTN_3();fs.writeFileSync(path.join(qa,'demo-hypothetical-engine.png'),frame);
  await hu.handlers.BTN_3();fs.writeFileSync(path.join(qa,'demo-cooldown.png'),frame);
- assert.equal(closed,2);
+ assert.equal(closed,5);
  await hu.handlers.BTN_1();await flush();
- assert.equal(watchers.length,4);
+ assert.equal(watchers.length,10);
  await visibleHandler('MAIN',false);await flush();
- assert.equal(closed,4);
+ assert.equal(closed,10);
  console.log('PASS iDrive simulator: renders PNG, animation changes, demo toggle, live watchers close on hide or demo');
  process.exit(0);
 }

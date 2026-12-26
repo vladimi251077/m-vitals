@@ -1,17 +1,84 @@
 {
-  "id":"bmw_mgu_heater_monitor",
-  "title":"BMW · Webasto Monitor (стенд)",
-  "description":"Монитор отопителя и контура ОЖ. Только чтение штатных подтверждённых сигналов. Демо отдельно.",
-  "version":"0.1.0",
-  "vendor":"BMW-MGU",
-  "mguHmi":["ID7"],
-  "loggingId":"BMHM",
-  "iconGlyph":"HEAT",
-  "requires":{"idrive7-renderd":"2.1.18","mgu-inputgate":"1.1.0"},
-  "screens":[{"name":"MAIN","kind":"canvas","title":"Webasto · монитор","buttons":[["BTN_1","BMW"],["BTN_2","Демо"],["BTN_3","Этап демо"]]}],
-  "settings":[{"key":"layout","label":"Экран","type":"choice","default":"full","options":[["full","Полный экран"],["standard","Стандартный"]]}],
-  "signals":{
-    "de.bmw.infotainment.vehicle.CDS":{"_optional":"Проверенные в исходниках Winter Health поля температуры двигателя и SOC","statusEngineTemperature":"rs","statusBattery2":"rs"},
-    "de.bmw.infrastructure.EnvironmentalInformation":{"_optional":"Наружная температура","ExteriorTemperature":"rs"}
+  "id": "bmw_mgu_heater_monitor",
+  "title": "BMW · Webasto Monitor (тест)",
+  "description": "Тестовый монитор: штатные сигналы и ограниченное ручное чтение статуса IHKA на стоянке; отдельное демо.",
+  "version": "0.2.0",
+  "vendor": "BMW-MGU",
+  "mguHmi": [
+    "ID7"
+  ],
+  "loggingId": "BMHM",
+  "iconGlyph": "HEAT",
+  "requires": {
+    "idrive7-renderd": "2.1.18",
+    "mgu-inputgate": "1.1.0"
+  },
+  "screens": [
+    {
+      "name": "MAIN",
+      "kind": "canvas",
+      "title": "Webasto · монитор",
+      "buttons": [
+        [
+          "BTN_1",
+          "Читать IHKA / Стоп"
+        ],
+        [
+          "BTN_2",
+          "Демо"
+        ],
+        [
+          "BTN_3",
+          "Этап демо"
+        ]
+      ]
+    }
+  ],
+  "settings": [
+    {
+      "key": "layout",
+      "label": "Экран",
+      "type": "choice",
+      "default": "full",
+      "options": [
+        [
+          "full",
+          "Полный экран"
+        ],
+        [
+          "standard",
+          "Стандартный"
+        ]
+      ]
+    }
+  ],
+  "signals": {
+    "de.bmw.infotainment.vehicle.CDS": {
+      "_optional": "Проверенные в исходниках Winter Health поля температуры двигателя и SOC",
+      "statusEngineTemperature": "rs",
+      "statusBattery2": "rs"
+    },
+    "de.bmw.infrastructure.EnvironmentalInformation": {
+      "_optional": "Наружная температура",
+      "ExteriorTemperature": "rs"
+    },
+    "de.bmw.infotainment.vehicle.Vehicle2": {
+      "_optional": "Свежий статус скорости для блокировки диагностики",
+      "statusCarSpeed2": "rs"
+    },
+    "de.bmw.infrastructure.VehicleCondition": {
+      "_optional": "Статус автомобиля для блокировки при уходе",
+      "VehicleCondition": "s",
+      "vehicleConditionNoCrc": "s"
+    },
+    "com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu": {
+      "_instances": "SystemFunctionsInternalTasuInst1",
+      "_methods": [
+        "sendTasuRequest"
+      ],
+      "_broadcasts": [
+        "sendTasuResponse"
+      ]
+    }
   }
 }
