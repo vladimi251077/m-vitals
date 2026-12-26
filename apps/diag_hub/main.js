@@ -45,6 +45,49 @@ mgu.run({
         let volt = null, voltAt = 0, voltBusy = false, voltPick = 0, voltTimer = null;
         let fbBusy = false, fbTimer = null, socOffUntil = 0;
         const fb = { v: {}, t: {} };       // резервные значения, прочитанные по OBD/DID (только чтение)
+        const fbNext = {};                 // id -> раньше этого времени резерв не перечитываем (пауза после попытки)
+
+        /* ---------- учёт отказов резервных источников ----------
+         * Раньше один NRC 0x12 (subFunctionNotSupported) от OBD PID 5C ставил общий obdOffUntil = +60 с и глушил
+         * ВСЕ OBD-чтения (пропадали обороты/Л.С. и ОЖ). Теперь отказ учитывается по каждому PID отдельно, а DID
+         * (56F0, 6000, DA12) — отдельно от OBD. */
+        const UNSUPPORTED_NRC = [0x11, 0x12, 0x31];
+        const OBD_UNSUPPORTED_MS = 6 * 3600000;  // PID не поддерживается блоком (NRC 11/12/31): не дёргаем полсмены/до перезапуска
+        const OBD_COOLDOWN_MS = 60000;           // прочие NRC: короткая пауза только этому PID
+        const OBD_TIMEOUT_MS = 700, DID_TIMEOUT_MS = 1000;
+        const OBD_PID_SIGNAL = { 0x0C: 'rpm', 0x0D: 'speed', 0x05: 'coolant', 0x5C: 'oil', 0x49: 'pedal', 0x0B: 'boost', 0x33: 'boost' };
+        const obdBlocked = new Map();            // (ecu << 8) | pid -> until (мс)
+        const obdKey = (ecu, pid) => ((ecu & 0xFF) << 8) | (pid & 0xFF);
+        function obdAllowed(ecu, pid) { return Date.now() >= (obdBlocked.get(obdKey(ecu, pid)) || 0); }
+        /** Учесть ответ OBD: NRC 11/12/31 — этот PID не поддерживается блоком (блокируем ТОЛЬКО его надолго и
+         *  перестаём спрашивать связанный резервный датчик); прочие NRC — короткая пауза только этому PID.
+         *  Остальные PID (0C, 05, …) продолжают читаться как обычно. */
+        function obdNote(ecu, pid, u) {
+            if (!u || u[0] !== 0x7F || u[1] !== 0x01) return;
+            const nrc = u[2], now = Date.now();
+            if (UNSUPPORTED_NRC.indexOf(nrc) >= 0) {
+                obdBlocked.set(obdKey(ecu, pid), now + OBD_UNSUPPORTED_MS);
+                if (ecu === 0x12) {
+                    const id = OBD_PID_SIGNAL[pid];
+                    if (id) fbNext[id] = Math.max(fbNext[id] || 0, now + OBD_UNSUPPORTED_MS);
+                    if (pid === 0x0C) fbNext.engineState = Math.max(fbNext.engineState || 0, now + OBD_UNSUPPORTED_MS);
+                }
+                log.info('OBD PID 0x' + hex(pid) + ' @0x' + hex(ecu) + ': NRC 0x' + hex(nrc) + ' — PID не поддерживается этим блоком, резерв по нему отключён');
+            } else if (nrc !== 0x78 && nrc !== 0x21) {
+                obdBlocked.set(obdKey(ecu, pid), now + OBD_COOLDOWN_MS);
+            }
+        }
+        /* Резервные DID (только чтение 0x22). Если живая проверка P1 покажет другие DID/смещения — править здесь. */
+        const SOC_DID = { ecu: 0x12, did: 0x56F0, offMs: 5 * 60000 };   // DME SPEICHER_SOC, s8 %: 1..100; только если CDS.statusBattery2 молчит
+        const GEARBOX_DIDS = [
+            { ecu: 0x18, did: 0x6000, def: { k: 1, o: -40, bad: [255], lim: [-40, 160] } },   // EGS ZF 8HP: °C = raw − 40
+            { ecu: 0x18, did: 0xDA12, def: { k: 1, o: -48, bad: [255], lim: [-40, 160] } },   // другие EGS: °C = raw − 48
+        ];
+        const DID_UNSUPPORTED_MS = 6 * 3600000;
+        const didOffUntil = new Map();           // 'ecu:did' -> until
+        let gearPick = -1;                       // индекс рабочего DID АКПП (после первого успеха читаем только его)
+        const didKey = (ecu, did) => ecu + ':' + did;
+        const didAllowed = (ecu, did) => Date.now() >= (didOffUntil.get(didKey(ecu, did)) || 0);
 
         /* ---------- живые значения (реальные сигналы или демо-слой) ---------- */
         const demoState = { live: {}, t: {}, hist: {}, demo: true };
@@ -59,40 +102,73 @@ mgu.run({
             if (settings.get('demo') === 'off') return false;
             return !telemetry.realAt && Date.now() - startT > 4500;
         }
-        /* Заряд АКБ (CDS.statusBattery2) и масло АКПП (BasicDataSet) машина шлёт только при изменении:
-         * последнее значение годно 30 мин (как в Redline/eDrive), а не 15 с. Резервные чтения по DID
-         * опрашиваются заново до истечения FB_SHOW_MS, чтобы значение не мигало в «--». */
-        const KEEP_ONCHANGE = { batteryPct: 30 * 60000, gearbox: 30 * 60000 };
-        const FB_SHOW_MS = 20000, FB_NEED_MS = 10000, DID_MS = 1500;
-        function fbFresh(id, ms) { return !!fb.t[id] && Date.now() - fb.t[id] <= (ms || 8000); }
-        function teleFresh(id, ms) { return telemetry.fresh(id, Math.max(ms || 8000, KEEP_ONCHANGE[id] || 0)); }
-        function fbPut(id, v) { if (v === null || v === undefined || (typeof v === 'number' && !isFinite(v))) return; fb.v[id] = v; fb.t[id] = Date.now(); }
+        /* Окна удержания последнего достоверного значения для показа (val/live), мс. Медленные и «по изменению»
+         * приходящие величины не должны мигать «--» из-за пропущенного цикла/сна блока, но и висеть вечно
+         * устаревшие тоже не должны:
+         *   batteryPct — CDS.statusBattery2 (SOME/IP, getter-поллинг; 30 мин как в Redline/eDrive);
+         *   gearbox    — BasicDataSet (SOME/IP, при изменении) 30 мин / резерв EGS DID 120 с (обновляется раз в ~20 с);
+         *   coolant/oil — медленные температуры: 3 мин (резерв OBD обновляется раз в ~10 с);
+         *   torque/rpm — быстрые величины: 20 с, чтобы пропуск 1–2 циклов не давал «--» и не мигала мощность. */
+        const HOLD_TELE = { batteryPct: 30 * 60000, gearbox: 30 * 60000, coolant: 180000, oil: 180000, torque: 20000, rpm: 20000 };
+        const HOLD_FB = { batteryPct: 30 * 60000, gearbox: 120000, coolant: 180000, oil: 180000, rpm: 20000 };
+        /* Пороги «пора обновить резерв» (мс) и пауза между попытками (retry) по id:
+         *   tele — сколько ждём SOME/IP, прежде чем идти в UDS; fb — как часто перечитываем резерв;
+         *   keepTele — для сигналов «только при изменении» (batteryPct/gearbox): пока SOME/IP-значение в окне
+         *   удержания, резерв не трогаем (не шлём лишние UDS-запросы). */
+        const FB_NEED = {
+            rpm: { tele: 3500, fb: 2000, retry: 2000 },
+            speed: { tele: 4000, fb: 3000, retry: 3000 },
+            engineState: { tele: 8000, fb: 8000, retry: 8000 },
+            coolant: { tele: 10000, fb: 10000, retry: 8000 },
+            oil: { tele: 10000, fb: 10000, retry: 8000 },
+            pedal: { tele: 8000, fb: 8000, retry: 8000 },
+            boost: { tele: 8000, fb: 8000, retry: 8000 },
+            batteryPct: { tele: 30 * 60000, fb: 60000, retry: 60000, keepTele: true },
+            gearbox: { tele: 30 * 60000, fb: 20000, retry: 20000, keepTele: true },
+        };
+        const FB_BUDGET_MS = 3000;        // не тратить на один цикл резервного опроса больше ~3 с (таймауты не копятся)
+        function teleAgeOk(id, ms) { return telemetry.t[id] !== undefined && Date.now() - telemetry.t[id] <= (ms || 8000); }
+        function fbAgeOk(id, ms) { return !!fb.t[id] && Date.now() - fb.t[id] <= (ms || 8000); }
+        /** Свежесть SOME/IP с учётом окна удержания (для показа/решения «не дублировать резервом»). */
+        function teleFresh(id, ms) { return teleAgeOk(id, Math.max(ms || 8000, HOLD_TELE[id] || 0)); }
+        /** Свежесть резерва с учётом окна удержания. */
+        function fbFresh(id, ms) { return fbAgeOk(id, Math.max(ms || 8000, HOLD_FB[id] || 0)); }
+        /* Валидация резервных значений: мусор (NaN/Infinity, 255 → 215 °C, 0xFFFF → 16383 об/мин, выход за
+         * физические пределы) не пишем; 0 % АКБ и 0 об/мин — валидные значения. */
+        const FB_LIMITS = {
+            rpm: [0, 12000], speed: [0, 400], coolant: [-45, 160], oil: [-45, 170],
+            pedal: [0, 100], boost: [-1, 4], batteryPct: [0, 100], gearbox: [-45, 160],
+        };
+        function fbPut(id, v) {
+            if (v === null || v === undefined) return false;
+            if (typeof v === 'number') {
+                if (!isFinite(v)) return false;
+                const lim = FB_LIMITS[id];
+                if (lim && (v < lim[0] || v > lim[1])) return false;
+            }
+            fb.v[id] = v; fb.t[id] = Date.now();
+            return true;
+        }
         function refreshDemo() {
             demoActive = demoLiveNow();
             if (demoActive) demoSource.tick(demoState);
         }
-        function live(id) {
-            if (demoActive) return demoState.live[id] === undefined ? null : demoState.live[id];
-            const tt = (telemetry.t && telemetry.t[id]) || 0, ft = fb.t[id] || 0;
-            const tOk = teleFresh(id), fOk = fbFresh(id);
-            if (fOk && (!tOk || ft > tt) && fb.v[id] !== undefined) return fb.v[id];
-            if (tOk) return telemetry.get(id);
-            return ft > tt && fb.v[id] !== undefined ? fb.v[id] : telemetry.get(id);
-        }
-        function fresh(id, ms) {
-            if (demoActive) return demoState.live[id] !== undefined && demoState.live[id] !== null;
-            const lim = ms || 8000;
-            return teleFresh(id, lim) || fbFresh(id, lim);
-        }
-        // newest fresh source: a kept on-change signal (30 min) must not be replaced by an expired fallback read
+        // newest source within its hold window; anything older than the window honestly becomes null → «--»
         function val(id, ms) {
             if (demoActive) return demoState.live[id] === undefined ? null : demoState.live[id];
             const lim = ms || 8000;
-            const tt = (telemetry.t && telemetry.t[id]) || 0, ft = fb.t[id] || 0;
-            const tOk = teleFresh(id, lim), fOk = fbFresh(id, lim);
+            const tOk = teleAgeOk(id, Math.max(lim, HOLD_TELE[id] || 0));
+            const fOk = fbAgeOk(id, Math.max(lim, HOLD_FB[id] || 0));
             if (!tOk && !fOk) return null;
+            const tt = (telemetry.t && telemetry.t[id]) || 0, ft = fb.t[id] || 0;
             if (fOk && (!tOk || ft > tt) && fb.v[id] !== undefined) return fb.v[id];
             return telemetry.get(id);
+        }
+        function live(id) { return val(id); }
+        function fresh(id, ms) {
+            if (demoActive) return demoState.live[id] !== undefined && demoState.live[id] !== null;
+            const lim = ms || 8000;
+            return teleAgeOk(id, Math.max(lim, HOLD_TELE[id] || 0)) || fbAgeOk(id, Math.max(lim, HOLD_FB[id] || 0));
         }
         function hist(id) { return demoActive ? (demoState.hist[id] || []) : (telemetry.hist[id] || []); }
         function ccList() { return demoActive ? DEMO.CC_DEMO : telemetry.cc; }
@@ -169,7 +245,6 @@ mgu.run({
         }
 
         /* ---------- вольтметр АКБ 12 В: OBD PID 42 и DID F442/402B/5853 (только чтение) ---------- */
-        let obdOffUntil = 0;
         const VOLT_CANDS = [
             { kind: 'obd', ecu: 0x12, pid: 0x42, factor: 0.001 },
             { kind: 'did', ecu: 0x12, did: 0xF442, factor: 0.001 },
@@ -203,10 +278,10 @@ mgu.run({
                 for (const i of order) {
                     if (panicked || !visible || page !== 3) return;
                     const c = VOLT_CANDS[i];
-                    if (c.kind === 'obd' && Date.now() < obdOffUntil) continue;
+                    if (c.kind === 'obd' && !obdAllowed(c.ecu, c.pid)) continue;
                     link.wake(c.ecu);
                     const uds = c.kind === 'did' ? await link.read(c.ecu, c.did, 750) : await link.obd(c.ecu, c.pid, 750);
-                    if (uds && uds[0] === 0x7F && uds[1] === 0x01 && [0x11, 0x12, 0x31].indexOf(uds[2]) >= 0) obdOffUntil = Date.now() + 60000;
+                    if (c.kind === 'obd') obdNote(c.ecu, c.pid, uds);   // отказ PID 42 не блокирует другие PID/кандидаты
                     if (!uds || uds[0] === 0x7F) continue;
                     const at = (c.kind === 'did' ? 3 : 2) + (c.at || 0);
                     const raw = beValue(uds, at, 2);
@@ -231,76 +306,137 @@ mgu.run({
         /* ---------- резервное чтение датчиков по OBD-II / DID, когда SOME/IP-сигналы не приходят ---------- */
         const widgetShown = () => !!(ctx.widget && ctx.widget.active && ctx.widget.active());
         const livePollPage = () => visible && [0, 2, 3, 4].indexOf(page) >= 0;
+        /** Пора ли обновлять резерв по id: SOME/IP молчит дольше порога, резерв устарел, пауза после попытки прошла. */
+        function fbWanted(id) {
+            const r = FB_NEED[id];
+            if (!r || (fbNext[id] || 0) > Date.now()) return false;
+            // «только при изменении» (batteryPct/gearbox): пока SOME/IP-значение в окне удержания, резерв не трогаем
+            const teleOk = r.keepTele ? teleFresh(id, r.tele) : teleAgeOk(id, r.tele);
+            return !teleOk && !fbAgeOk(id, r.fb);
+        }
         async function pollFallback() {
             const livePage = livePollPage(), onWidget = widgetShown();
             if (fbBusy || panicked || (!livePage && !onWidget) || demoActive || settings.get('demo') === 'on') return;
-            const need = (id, ms) => !teleFresh(id, ms || 7000) && !fbFresh(id, ms || 7000);
-            // rpm is also read for the widget when it is on the home screen: hp = torque * rpm / 9549
-            // needs fresh revs even when the app page is closed and SOME/IP rpm is not coming
-            const needRpm = (livePage || onWidget) && (need('rpm', 4000) || (livePage && (need('speed', 4000) || need('engineState', 8000))));
-            const needCoolant = need('coolant', 10000), needOil = need('oil', 10000);
-            const needPedal = livePage && need('pedal', 8000), needBoost = livePage && need('boost', 8000);
-            const needBattery = Date.now() >= socOffUntil && need('batteryPct', FB_NEED_MS), needGearbox = need('gearbox', FB_NEED_MS);
-            if (!needRpm && !needCoolant && !needOil && !needPedal && !needBoost && !needBattery && !needGearbox) return;
+            // rpm нужен виджету (hp = torque * rpm / 9549) и live-странице; speed/engineState и остальное — только live-странице
+            const want = {
+                rpm: fbWanted('rpm'), engineState: livePage && fbWanted('engineState'),
+                speed: livePage && fbWanted('speed'),
+                coolant: fbWanted('coolant'), oil: fbWanted('oil'), gearbox: fbWanted('gearbox'),
+                batteryPct: fbWanted('batteryPct') && Date.now() >= socOffUntil,
+                pedal: livePage && fbWanted('pedal'), boost: livePage && fbWanted('boost'),
+            };
+            if (!Object.keys(want).some((k) => want[k])) return;
             fbBusy = true;
             try {
                 const link = await scanner.getLink();
                 if (!link || !link.available || panicked || (!livePollPage() && !widgetShown())) return;
-                const obd = async (pid) => {
-                    if (Date.now() < obdOffUntil) return null;
+                const t0 = Date.now(), overBudget = () => Date.now() - t0 > FB_BUDGET_MS;
+                const later = (id) => { fbNext[id] = Math.max(fbNext[id] || 0, Date.now() + FB_NEED[id].retry); };
+                const obd = async (pid, id) => {
+                    if (!obdAllowed(0x12, pid)) {
+                        if (id) fbNext[id] = Math.max(fbNext[id] || 0, Date.now() + OBD_UNSUPPORTED_MS);
+                        return null;
+                    }
                     link.wake(0x12);
-                    const u = await link.obd(0x12, pid, 800);
-                    if (u && u[0] === 0x7F && u[1] === 0x01 && [0x11, 0x12, 0x31].indexOf(u[2]) >= 0) obdOffUntil = Date.now() + 60000;
+                    let u = null;
+                    try { u = await link.obd(0x12, pid, OBD_TIMEOUT_MS); } catch (e) { log.warn('OBD 0x' + hex(pid) + ': ' + e.message); }
+                    obdNote(0x12, pid, u);
                     return u;
                 };
-                if (needRpm) {
-                    let u = await obd(0x0C), b = obdData(u, 0x0C);
+                // 1) обороты (и состояние двигателя по ним) — приоритет для Л.С. на виджете
+                if (want.rpm || want.engineState) {
+                    const b = obdData(await obd(0x0C, want.rpm ? 'rpm' : 'engineState'), 0x0C);
                     if (b && b.length >= 2) {
                         const rpm = ((b[0] << 8) | b[1]) / 4;
-                        fbPut('rpm', rpm);
-                        if (!telemetry.fresh('engineState', 8000)) fbPut('engineState', rpm > 300 ? 'running' : 'off');
-                    }
-                    if (livePage) {
-                        u = await obd(0x0D); b = obdData(u, 0x0D);
-                        if (b && b.length >= 1) fbPut('speed', b[0]);
+                        fbPut('rpm', rpm);                 // мусор (0xFFFF → 16383.75) отсеет FB_LIMITS
+                        if (want.rpm) later('rpm');
+                        if (want.engineState && !teleAgeOk('engineState', 8000) && fbPut('engineState', rpm > 300 ? 'running' : 'off')) later('engineState');
+                    } else {
+                        if (want.rpm) later('rpm');
+                        if (want.engineState) later('engineState');
                     }
                 }
-                if (needCoolant) { const b = obdData(await obd(0x05), 0x05); if (b && b.length >= 1) fbPut('coolant', b[0] - 40); }
-                if (needOil) { const b = obdData(await obd(0x5C), 0x5C); if (b && b.length >= 1) fbPut('oil', b[0] - 40); }
-                if (needPedal) { const b = obdData(await obd(0x49), 0x49); if (b && b.length >= 1) fbPut('pedal', Math.max(0, Math.min(100, b[0] * 100 / 255))); }
-                if (needBoost && Date.now() >= obdOffUntil) {
-                    const bm = obdData(await obd(0x0B), 0x0B), bb = obdData(await obd(0x33), 0x33);
-                    if (bm && bb && bm.length >= 1 && bb.length >= 1) { const v = (bm[0] - bb[0]) / 100; if (v >= -1 && v <= 3) fbPut('boost', v); }
+                // 2) скорость (только live-страница)
+                if (want.speed && !overBudget()) {
+                    const b = obdData(await obd(0x0D, 'speed'), 0x0D);
+                    if (b && b.length >= 1) fbPut('speed', b[0]);
+                    later('speed');
                 }
-                if (needBattery) {
-                    // Заряд АКБ 12 В: надёжный источник — SOME/IP CDS.statusBattery2 (см. telemetry.js).
-                    // DME 40AD на этой машине — 26 байт данных ячеек (0x3E 0x05 ...), не проценты:
-                    // первый байт 0x3E давал ложные «62 %», поэтому 40AD больше не читается.
-                    // DME 56F0 (SPEICHER_SOC, s8 %, 1..100: DME8FF_R / bmw_mgu_live_data useful.js) —
-                    // только резерв для двигателей, где он есть; здесь блок отвечает NRC 31.
-                    link.wake(0x12);
-                    const u = await link.read(0x12, 0x56F0, DID_MS);
-                    if (u && u[0] === 0x7F && u[1] === 0x22 && [0x11, 0x12, 0x31].indexOf(u[2]) >= 0) socOffUntil = Date.now() + 60000;
-                    if (u && u[0] === 0x62 && ((u[1] << 8) | u[2]) === 0x56F0 && u.length >= 4) {
+                // 3) ОЖ: OBD 05 (A − 40 °C) — работает независимо от PID 5C
+                if (want.coolant && !overBudget()) {
+                    const b = obdData(await obd(0x05, 'coolant'), 0x05);
+                    if (b && b.length >= 1) fbPut('coolant', b[0] - 40);
+                    later('coolant');
+                }
+                // 4) масло ДВС: OBD 5C (A − 40 °C); на этой G05 DME отвечает NRC 0x12 → PID помечается неподдерживаемым
+                //    и больше не опрашивается (основной источник масла ДВС — CDS.statusEngineTemperature)
+                if (want.oil && !overBudget()) {
+                    const b = obdData(await obd(0x5C, 'oil'), 0x5C);
+                    if (b && b.length >= 1) fbPut('oil', b[0] - 40);
+                    later('oil');
+                }
+                // 5) масло АКПП: EGS 0x18 DID 6000 (ZF 8HP, °C = raw − 40), иначе DA12 (raw − 48)
+                if (want.gearbox && !overBudget()) {
+                    const usable = GEARBOX_DIDS.map((d, i) => i).filter((i) => didAllowed(GEARBOX_DIDS[i].ecu, GEARBOX_DIDS[i].did));
+                    if (!usable.length) {
+                        fbNext.gearbox = Date.now() + DID_UNSUPPORTED_MS;      // ни один DID не поддерживается — не дёргаем
+                    } else {
+                        if (gearPick >= 0 && usable.indexOf(gearPick) > 0) { usable.splice(usable.indexOf(gearPick), 1); usable.unshift(gearPick); }
+                        let t = null;
+                        link.wake(0x18);
+                        for (const i of usable) {
+                            if (overBudget()) break;
+                            const d = GEARBOX_DIDS[i];
+                            let u = null;
+                            try { u = await link.read(d.ecu, d.did, DID_TIMEOUT_MS); } catch (e) { log.warn('DID ' + hex(d.did, 4) + ': ' + e.message); }
+                            if (u && u[0] === 0x7F && u[1] === 0x22) {
+                                if (UNSUPPORTED_NRC.indexOf(u[2]) >= 0) {
+                                    didOffUntil.set(didKey(d.ecu, d.did), Date.now() + DID_UNSUPPORTED_MS);
+                                    if (gearPick === i) gearPick = -1;
+                                }
+                                continue;                                      // NRC 31 по 6000 → пробуем следующий DID (DA12)
+                            }
+                            if (u && u[0] === 0x62 && ((u[1] << 8) | u[2]) === d.did && u.length >= 4) {
+                                const v = M.scaled(u[3], d.def);
+                                if (v !== null) { t = v; gearPick = i; break; }
+                            }
+                        }
+                        // invalid/таймаут не затирают последнее валидное: оно держится до конца окна HOLD_FB.gearbox
+                        if (t !== null) fbPut('gearbox', t);
+                        later('gearbox');
+                    }
+                }
+                // 6) заряд АКБ 12 В: основной источник — SOME/IP CDS.statusBattery2 (см. telemetry.js).
+                //    DME 40AD на этой машине — 26 байт данных ячеек (0x3E 0x05 ...), не проценты: не читается.
+                //    DME 56F0 (SPEICHER_SOC, s8 %, 1..100) — только резерв для двигателей, где он есть; здесь NRC 31.
+                //    Cooldown 56F0 — отдельный (SOC_DID.offMs), не связан с OBD PID.
+                if (want.batteryPct && !overBudget() && Date.now() >= socOffUntil) {
+                    link.wake(SOC_DID.ecu);
+                    let u = null;
+                    try { u = await link.read(SOC_DID.ecu, SOC_DID.did, DID_TIMEOUT_MS); } catch (e) { log.warn('DID ' + hex(SOC_DID.did, 4) + ': ' + e.message); }
+                    if (u && u[0] === 0x7F && u[1] === 0x22 && UNSUPPORTED_NRC.indexOf(u[2]) >= 0) {
+                        socOffUntil = Date.now() + SOC_DID.offMs;
+                        log.info('DID 56F0 @0x12 не поддерживается (NRC 0x' + hex(u[2]) + ') — заряд АКБ только из CDS.statusBattery2');
+                    } else if (u && u[0] === 0x62 && ((u[1] << 8) | u[2]) === SOC_DID.did && u.length >= 4) {
                         let x = u[3];
-                        if (x > 127) x -= 256;              // s8
+                        if (x > 127) x -= 256;                              // s8
                         if (x >= 1 && x <= 100) fbPut('batteryPct', x);
                     }
+                    later('batteryPct');
                 }
-                if (needGearbox) {
-                    // EGS 0x18: ZF 8HP 6000 = °C + 40 (работает на этой машине), DA12 = °C + 48 (другие EGS)
-                    link.wake(0x18);
-                    let u = await link.read(0x18, 0x6000, DID_MS), t = null;
-                    if (u && u[0] === 0x62 && ((u[1] << 8) | u[2]) === 0x6000 && u.length >= 4) {
-                        t = M.scaled(u[3], { k: 1, o: -40, bad: [255], lim: [-40, 160] });
+                // 7) педаль и наддув — только live-страница
+                if (want.pedal && !overBudget()) {
+                    const b = obdData(await obd(0x49, 'pedal'), 0x49);
+                    if (b && b.length >= 1) fbPut('pedal', Math.max(0, Math.min(100, b[0] * 100 / 255)));
+                    later('pedal');
+                }
+                if (want.boost && !overBudget()) {
+                    const bm = obdData(await obd(0x0B, 'boost'), 0x0B);
+                    if (bm && bm.length >= 1 && !overBudget()) {
+                        const bb = obdData(await obd(0x33, 'boost'), 0x33);
+                        if (bb && bb.length >= 1) { const v = (bm[0] - bb[0]) / 100; if (v >= -1 && v <= 3) fbPut('boost', v); }
                     }
-                    if (t === null) {
-                        u = await link.read(0x18, 0xDA12, DID_MS);
-                        if (u && u[0] === 0x62 && ((u[1] << 8) | u[2]) === 0xDA12 && u.length >= 4) {
-                            t = M.scaled(u[3], { k: 1, o: -48, bad: [255], lim: [-40, 160] });
-                        }
-                    }
-                    if (t !== null) fbPut('gearbox', t);
+                    later('boost');
                 }
             } catch (e) { log.warn('fallback poll: ' + e.message); }
             finally { fbBusy = false; }
@@ -361,6 +497,13 @@ mgu.run({
             return T.dim;
         }
         function batteryColor(v) { return !U.isNum(v) ? T.dim : v < 35 ? CORAL : v < 50 ? AMBER : MINT; }
+        /* Мощность: hp = Н·м × об/мин / 9549 × 1.35962 (метрические л.с.; одинаково на страницах и виджете).
+         * rpm = 0 — валидные обороты, hp = 0; нет момента или оборотов — null → «--». */
+        const KW_PER_NM_RPM = 9549, HP_PER_KW = 1.35962;
+        function powerHpOf(torque, rpm) {
+            if (!U.isNum(torque) || !U.isNum(rpm)) return null;
+            return torque * rpm / KW_PER_NM_RPM * HP_PER_KW;
+        }
         function faultPerPage() { return perPageFor(lastH); }
         function perPageFor(h) { return Math.max(4, Math.floor((h - 96 - 58) / 50)); }
         function fitLine(cv, s, size, width, font) {
@@ -398,7 +541,7 @@ mgu.run({
             const bottom = Y0 + h, U1 = units();
             const health = M.healthScore({
                 counts: view.counts, scanDone: !!scanner.scan, checkControl: ccList(),
-                batteryPct: val('batteryPct', FB_SHOW_MS), coolantC: val('coolant', 15000), serviceItems: cbsList(),
+                batteryPct: val('batteryPct', HOLD_TELE.batteryPct), coolantC: val('coolant', 15000), serviceItems: cbsList(),
             });
 
             /* левая карточка */
@@ -425,7 +568,7 @@ mgu.run({
             const faultText = scanner.scan ? String(view.counts.total) : '--';
             const tl = [
                 { label: 'ОЖ двигателя', value: val('coolant', 15000) == null ? null : U1.temp(val('coolant', 15000)), unit: U1.tempU, hist: convHist(hist('coolant'), U1.temp), color: tempColor(live('coolant'), 'coolant') },
-                { label: 'АКБ 12 В', value: val('batteryPct', FB_SHOW_MS), unit: '%', hist: hist('batteryPct'), color: batteryColor(live('batteryPct')) },
+                { label: 'АКБ 12 В', value: val('batteryPct', HOLD_TELE.batteryPct), unit: '%', hist: hist('batteryPct'), color: batteryColor(live('batteryPct')) },
                 { label: 'Запас хода', value: val('range', 20000) == null ? null : U1.dist(val('range', 20000)), unit: U1.distU, color: IVORY },
                 { label: 'Память ошибок', text: faultText, unit: scanner.scan ? plural(view.counts.total, 'ошибка', 'ошибки', 'ошибок') : '', color: view.counts.active ? CORAL : view.counts.pending || view.counts.stored ? AMBER : scanner.scan ? MBLUE : T.dim, sub: scanner.scan ? ('активных ' + view.counts.active + ' · в памяти ' + view.counts.stored) : 'ещё не сканировалось', subColor: view.counts.active ? CORAL : T.dim },
             ];
@@ -461,7 +604,7 @@ mgu.run({
             if (cc.length) alerts.push({ t: cc.length + ' ' + plural(cc.length, 'сообщение', 'сообщения', 'сообщений') + ' Check Control' + (cc[0] && cc[0].name ? ': ' + cc[0].name : ''), c: AMBER });
             const cbs = cbsList();
             cbs.forEach((s) => { if (s.colour === 1 && alerts.length < 6) alerts.push({ t: s.name + ': пора', c: CORAL }); else if (s.colour === 2 && alerts.length < 6) alerts.push({ t: s.name + ': скоро', c: AMBER }); });
-            const batt = val('batteryPct', FB_SHOW_MS);
+            const batt = val('batteryPct', HOLD_TELE.batteryPct);
             if (U.isNum(batt) && batt < 40 && alerts.length < 6) alerts.push({ t: 'Заряд АКБ 12 В: ' + Math.round(batt) + ' %', c: AMBER });
             const cool = val('coolant', 15000);
             if (U.isNum(cool) && cool > 115 && alerts.length < 6) alerts.push({ t: 'ОЖ перегрета: ' + Math.round(U1.temp(cool)) + ' ' + U1.tempU, c: CORAL });
@@ -721,7 +864,8 @@ mgu.run({
             const rpm = val('rpm', 5000), cool = val('coolant', 8000), oil = val('oil', 8000);
             const engRaw = val('engineState', 8000);
             const engOn = engRaw === 'running' || (engRaw == null && U.isNum(rpm) && rpm > 350);
-            const powerKw = U.isNum(torque) && U.isNum(rpm) ? torque * rpm / 9549 : null;
+            const powerHp = powerHpOf(torque, rpm);
+            const powerKw = powerHp == null ? null : powerHp / HP_PER_KW;
             EngineView.drawEngine(cv, X0, Y0, ew, eh, {
                 rpm: rpm, coolant: cool, oil: oil, torque: torque, power: powerKw, running: engOn,
             }, { now: Date.now(), redline: 6500, accent: MBLUE });
@@ -774,7 +918,7 @@ mgu.run({
         /* ================= СИСТЕМЫ ================= */
         function drawSystems(cv, h) {
             const U1 = units(), bottom = Y0 + h;
-            const batt = val('batteryPct', FB_SHOW_MS), cool = val('coolant', 20000), oil = val('oil', 20000), gb = val('gearbox', FB_SHOW_MS), amb = val('ambient', 30000);
+            const batt = val('batteryPct', HOLD_TELE.batteryPct), cool = val('coolant', 20000), oil = val('oil', 20000), gb = val('gearbox', HOLD_FB.gearbox), amb = val('ambient', 30000);
 
             /* Шины: высокий блок слева, машина строго сверху и смотрит ПЕРЕДОМ ВВЕРХ */
             const tx = X0, tw = 440, tp = U.card(cv, tx, Y0, tw, h, { accent: 'M', r: 8 });
@@ -969,14 +1113,14 @@ mgu.run({
         function widgetData() {
             refreshDemo();
             const U1 = units();
-            // Power: the same estimate as drawLive (kW = N·m * rpm / 9549), shown in metric hp (PS);
-            // torque and hp stay metric whatever the °C/°F units setting is.
-            const torque = val('torque', 5000), rpm = val('rpm', 5000);
-            const powerKw = U.isNum(torque) && U.isNum(rpm) ? torque * rpm / 9549 : null;
+            // Power: hp = N·m × rpm / 9549 × 1.35962, the same on every page; metric even when units are imperial.
+            // Torque and rpm keep their last good values for HOLD_TELE (20 s), so a missed cycle does not blink «--».
+            const torque = val('torque', HOLD_TELE.torque), rpm = val('rpm', HOLD_TELE.rpm);
             return {
-                coolant: val('coolant', 15000), oil: val('oil', 15000), gearbox: val('gearbox', FB_SHOW_MS), batteryPct: val('batteryPct', FB_SHOW_MS),
+                coolant: val('coolant', HOLD_TELE.coolant), oil: val('oil', HOLD_TELE.oil),
+                gearbox: val('gearbox', HOLD_FB.gearbox), batteryPct: val('batteryPct', HOLD_TELE.batteryPct),
                 torqueNm: U.isNum(torque) ? torque : null,
-                powerHp: powerKw == null ? null : powerKw * 1.35962,
+                powerHp: powerHpOf(torque, rpm),
                 temp: U1.temp, tempU: U1.tempU,
                 tempLetter: settings.get('units') === 'imperial' ? 'F' : 'C',
                 demo: demoActive,
@@ -1012,8 +1156,13 @@ mgu.run({
             return cv.canvas;
         }
         if (ctx.widget) {
+            // 4 fps достаточно: данные приходят из SOME/IP (getter-поллинг 2.5 с) и резерва (таймер 2.5 с);
+            // одинаковые кадры kit не отправляет в HMI (сравнение пикселей), скрытый виджет перерисовывается раз в 3 с.
             ctx.widget.loop(4, renderWidget);
-            ctx.widget.onChange((why) => { if (why === 'resized' || why === 'placed') Object.keys(wtext).forEach((k) => delete wtext[k]); });
+            ctx.widget.onChange((why) => {
+                if (why === 'resized' || why === 'placed') Object.keys(wtext).forEach((k) => delete wtext[k]);
+                if (why === 'shown' || why === 'placed') pollFallback();   // виджет появился на главном экране — сразу подтянуть резерв
+            });
         }
 
         ctx.loop('MAIN', 10, render);

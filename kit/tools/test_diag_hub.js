@@ -656,15 +656,17 @@ async function pollNow(b, ms) {
             assert(!asked(0x12, 0x56F0), 'DME 56F0 is not asked while the CDS charge is valid');
             await b3.go(3);
             assert.strictEqual(await gearboxText(), '27 °C', 'EGS 6000: raw 0x43 - 40 = 27 C');
-            // 25 s later: the on-change CDS charge is kept (not "--" after 15 s) and the fallback gearbox is refreshed
+            // 25 s later: the on-change CDS charge is kept (not "--" after 15 s) and the fallback gearbox is refreshed (~20 s cadence)
             clock += 25000;
             await pollNow(b3);
             assert.strictEqual(await gearboxText(), '27 °C', 'fallback gearbox refreshed');
-            // fallback freshness: still shown within 20 s, gone after 25 s without a read (a stale value is not shown as fresh), back after a poll
+            // gearbox hold: 2 min without a successful refresh — no blink to "--" while the EGS pauses between polls
             clock += 12000;
-            assert.strictEqual(await gearboxText(), '27 °C', 'fallback gearbox shown within its 20 s window');
+            assert.strictEqual(await gearboxText(), '27 °C', 'fallback gearbox shown 12 s after the last read');
             clock += 13000;
-            assert.strictEqual(await gearboxText(), '-- °C', 'expired fallback gearbox is not shown as fresh');
+            assert.strictEqual(await gearboxText(), '27 °C', 'fallback gearbox is held (25 s without a poll: still shown, no blink to --)');
+            clock += 96000;     // t = 146 s, last successful read at t = 25 s → 121 s > 120 s hold
+            assert.strictEqual(await gearboxText(), '-- °C', 'gearbox older than its 120 s hold window is not shown as fresh');
             await pollNow(b3);
             assert.strictEqual(await gearboxText(), '27 °C', 'fallback brings the gearbox value back');
             await b3.go(0);
@@ -719,13 +721,25 @@ async function pollNow(b, ms) {
             await b4.go(0);
             push(ls4, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 77 });
             assert.strictEqual(await battery4(), '77', 'fresh CDS charge wins over fallback');
+            // CDS 255 = none clears the CDS value; the last valid 56F0 fallback stays held within its 30 min hold window
             clock += 25000;
             push(ls4, 'de.bmw.infotainment.vehicle.CDS', 'statusBattery2', { conditionBatteryChargingCondition: 255 });
-            socReply = [0x62, 0x56, 0xF0, 0xFE];       // -2 signed
-            await pollNow(b4);
-            assert.strictEqual(await battery4(), '--', 'signed -2 from 56F0 is rejected, not 254 %');
+            assert.strictEqual(await battery4(), '84', 'CDS 255 clears CDS, last valid 56F0 fallback is held (30 min, no blink to --)');
             await b4.go(3);
+            assert.strictEqual(await gearbox4(), '162 °F', 'gearbox held between refreshes');
+            await pollNow(b4);                          // t = 25 s: let the poll started by go(3) finish
+            assert.strictEqual(await gearbox4(), '162 °F', 'gearbox still shown');
+            // 56F0 is re-read once per 60 s; a garbage signed reply (-2) is rejected and never becomes 254 % or 0 %
+            clock += 36000;                             // t = 61 s
+            socReply = [0x62, 0x56, 0xF0, 0xFE];        // -2 signed
+            ls4.calls.length = 0;
+            await pollNow(b4);
+            assert(ls4.calls.some((c) => c.sid === 0x22 && c.target === 0x12 && ((c.data[0] << 8) | c.data[1]) === 0x56F0), '56F0 re-read after its 60 s refresh interval');
             assert.strictEqual(await gearbox4(), '162 °F', 'gearbox refreshed on the same poll');
+            await b4.go(0);
+            assert.strictEqual(await battery4(), '84', 'signed -2 from 56F0 is rejected and does not overwrite the last valid value (not 254 %, not 0 %)');
+            clock += 31 * 60000;                        // 31 min without any valid refresh
+            assert.strictEqual(await battery4(), '--', 'a 31-minute-old fallback charge is not shown as fresh');
         } finally {
             Date.now = realNow;
             try { rmdir(dir3); } catch (e) { /* ignore */ }
@@ -793,7 +807,327 @@ async function pollNow(b, ms) {
             try { rmdir(dir6); } catch (e) { /* ignore */ }
         }
 
-        console.log('diag_hub: ' + allow.length + ' allowed requests, ' + deny.length + ' blocked, model checks, ' + 5 + ' pages rendered, widget big+small (black M, six tiles, smooth temperature colours, hp/torque), battery/gearbox data-layer regressions.');
+        /* ---------- 4e. telemetry: getter polling (pollMs), formula constants, torque filter, garbage rejection ---------- */
+        {
+            const { Telemetry, TorqueFilter, POLL_MS, CDS_COOLANT, CDS_OIL, CDS_BATTERY } = require(path.join(APP, 'telemetry.js'));
+            const silentLog = { info() {}, warn() {}, error() {}, debug() {} };
+            const optsSeen = {}, hsSeen = {};
+            const fakeSig = {
+                watch(iface, inst, hs, log, opts) { optsSeen[iface] = opts; hsSeen[iface] = hs; return Promise.resolve({ iface, available: true, shutdown: () => Promise.resolve() }); },
+            };
+            const tel = new Telemetry({ signals: fakeSig, log: silentLog, settings: { get() { return undefined; } } });
+            await tel.start();
+            const CDSI = 'de.bmw.infotainment.vehicle.CDS', FESI = 'de.bmw.infotainment.drivingexcitement.FES', V2I = 'de.bmw.infotainment.vehicle.Vehicle2';
+            const ENVI = 'de.bmw.infrastructure.EnvironmentalInformation', BASICI = 'de.bmw.infrastructure.analytics.BasicDataSet';
+            [CDSI, FESI, V2I].forEach((k) => assert(optsSeen[k] && optsSeen[k].pollMs >= 2000 && optsSeen[k].pollMs <= 3000, k + ': getter pollMs 2000–3000 мс: ' + JSON.stringify(optsSeen[k])));
+            assert(!optsSeen[ENVI] || !optsSeen[ENVI].pollMs, 'ENV.ExteriorTemperature без getter — без pollMs');
+            assert(!optsSeen[BASICI] || !optsSeen[BASICI].pollMs, 'BasicDataSet без getter — без pollMs');
+            assert.deepStrictEqual(POLL_MS, { cds: 2500, fes: 2500, v2: 2500 }, 'getter polling every 2.5 s');
+            assert.deepStrictEqual(CDS_COOLANT, { k: 1, o: -48, bad: [255], lim: [-40, 160] }, 'ОЖ: raw − 48, 255 = нет значения');
+            assert.deepStrictEqual(CDS_OIL, { k: 1, o: -48, bad: [255], lim: [-40, 170] }, 'масло ДВС CDS: raw − 48, 255 = нет значения');
+            assert.deepStrictEqual(CDS_BATTERY, { lim: [0, 100] }, 'АКБ: 0..100 %');
+            const feed = (iface, field, v) => hsSeen[iface][field](v);
+            feed(CDSI, 'statusBattery2', { conditionBatteryChargingCondition: 0 });
+            assert.strictEqual(tel.get('batteryPct'), 0, '0 % — валидный заряд');
+            feed(CDSI, 'statusBattery2', { conditionBatteryChargingCondition: 255 });
+            assert.strictEqual(tel.get('batteryPct'), null, '255 = нет значения → очистка');
+            feed(CDSI, 'statusEngineTemperature', { temperatureEngineDrive: 90 + 48, temperatureEngineOilDrive: 100 + 48 });
+            assert.strictEqual(tel.get('coolant'), 90); assert.strictEqual(tel.get('oil'), 100);
+            feed(CDSI, 'statusEngineTemperature', { temperatureEngineDrive: 255, temperatureEngineOilDrive: 255 });
+            assert.strictEqual(tel.get('coolant'), 90, '255 ОЖ не затирает последнее хорошее значение');
+            assert.strictEqual(tel.get('oil'), 100, '255 масла не затирает последнее хорошее значение');
+            feed(CDSI, 'statusEngineTemperature', { temperatureEngineDrive: 250, temperatureEngineOilDrive: 0 });   // 202 °C / −48 °C — вне диапазона
+            assert.strictEqual(tel.get('coolant'), 90, '202 °C вне диапазона отвергнуто');
+            assert.strictEqual(tel.get('oil'), 100, '−48 °C вне диапазона отвергнуто');
+            feed(CDSI, 'statusEngineSpeed2', { actualValueRPMEngineCrankshaft: 12000 });   // 3000 rpm
+            feed(CDSI, 'statusEngineSpeed2', { actualValueRPMEngineCrankshaft: 65535 });   // invalid
+            assert.strictEqual(tel.get('rpm'), 3000, '65535 rpm не затирает 3000');
+            feed(CDSI, 'statusEngineSpeed2', { actualValueRPMEngineCrankshaft: 0 });
+            assert.strictEqual(tel.get('rpm'), 0, '0 об/мин — валидное значение');
+            feed(FESI, 'statusActualValueTorque2', { actualValueTorqueCrankshaft: 2947 });   // 450 Н·м
+            assert.strictEqual(tel.get('torque'), 450, 'первый семпл момента — 450 Н·м без задержки');
+            feed(FESI, 'statusActualValueTorque2', { actualValueTorqueCrankshaft: 4095 });   // invalid
+            assert.strictEqual(tel.get('torque'), 450, '4095 (invalid) не затирает момент');
+            const tf = new TorqueFilter();
+            assert.strictEqual(tf.push(450, 0), 450, 'первый семпл проходит без сглаживания');
+            assert.strictEqual(tf.push(450, 100), 450);
+            assert(tf.push(1200, 200) < 500, 'одиночный выброс 1200 Н·м подавлен медианой 3');
+            assert.strictEqual(tf.push(450, 300), 450, 'после выброса значение возвращается к 450');
+            assert.strictEqual(tf.push(null, 400), null); assert.strictEqual(tf.push(NaN, 400), null);
+            assert(Math.abs(tf.ema - 450) < 1e-9, 'мусор не меняет фильтр');
+            for (let i = 0; i < 4; i++) tf.push(450, 500 + i * 100);
+            let step = 0; for (let i = 0; i < 4; i++) step = tf.push(1000, 1000 + i * 100);
+            assert(step > 900, 'реальный перепад 450 → 1000 Н·м проходит через фильтр: ' + step);
+            assert.strictEqual(new TorqueFilter().push(0, 0), 0, 'нулевой момент — валидный 0');
+            const tr = new TorqueFilter(); tr.push(50, 0); tr.push(50, 100);
+            assert.strictEqual(tr.push(80, 5000), 80, 'после паузы > 2 с фильтр сбрасывается на новый семпл');
+        }
+
+        const withClock = async (start, fn) => {
+            const realNow = Date.now;
+            let clock = start;
+            Date.now = () => clock;
+            try { return await fn((ms) => { clock += ms; }); }
+            finally { Date.now = realNow; }
+        };
+        const OBD1 = 'de.bmw.infotainment.vehicle.CDS', FES1 = 'de.bmw.infotainment.drivingexcitement.FES', ENV1 = 'de.bmw.infrastructure.EnvironmentalInformation';
+
+        /* ---------- 4f. cold start at −10 °C, widget on the home screen, app page hidden: OBD 5C NRC 0x12 does not
+         * block OBD 0C/05; 56F0 has its own cooldown; CDS battery 255 → --, 78 → 78 % kept 30 min; gearbox refresh/hold ---------- */
+        await withClock(1791000000000, async (advance) => {
+            const dirC = fs.mkdtempSync(path.join(os.tmpdir(), 'diaghub-'));
+            const lsC = liveSignals({
+                absent: ['de.bmw.infrastructure.analytics.BasicDataSet'],
+                answer: (target, sid, data) => {
+                    if (sid === 0x01) {
+                        if (target === 0x12 && data[0] === 0x0C) return [0x41, 0x0C, 0x2E, 0xE0];   // 3000 rpm
+                        if (target === 0x12 && data[0] === 0x05) return [0x41, 0x05, 0x5F];         // 95 − 40 = 55 °C
+                        if (target === 0x12 && data[0] === 0x5C) return [0x7F, 0x01, 0x12];         // oil temp PID not supported
+                        return [0x7F, 0x01, 0x11];
+                    }
+                    if (sid === 0x22) {
+                        const did = (data[0] << 8) | data[1];
+                        if (target === 0x18 && did === 0x6000) return [0x62, 0x60, 0x00, 0x43];     // 0x43 − 40 = 27 °C
+                        if (target === 0x12 && did === 0x56F0) return [0x7F, 0x22, 0x31];           // not supported on this DME
+                        return [0x7F, 0x22, 0x31];
+                    }
+                    return [0x7F, sid, 0x11];
+                },
+            });
+            try {
+                const bC = await boot(dirC, { demo: 'off', autoScan: false }, { live: lsC });
+                await wait(10);
+                const obdPid = (pid) => lsC.calls.filter((c) => c.sid === 0x01 && c.target === 0x12 && c.data.length === 1 && c.data[0] === pid).length;
+                const didCalled = (target, did) => lsC.calls.filter((c) => c.sid === 0x22 && c.target === target && ((c.data[0] << 8) | c.data[1]) === did).length;
+                const expectHp = (450 * 3000 / 9549) * 1.35962;
+                const pic = async (exp, msg) => { const w = await bC.widget.draw({ spawnId: 1, big: false, visible: true }); samePic(w, Object.assign({ temp: (v) => v, tempU: '°C', demo: false }, exp), msg); };
+                push(lsC, ENV1, 'ExteriorTemperature', { temperatureExterior: 60 });   // 60 × 0.5 − 40 = −10 °C
+                push(lsC, OBD1, 'statusBattery2', { conditionBatteryChargingCondition: 255 });
+                push(lsC, FES1, 'statusActualValueTorque2', { actualValueTorqueCrankshaft: 2947 });   // 450 Н·м
+                bC.setVisible(false);                    // the app is closed; only the home-screen widget is shown
+                bC.widget.setActive(true); bC.widget.resetCells();
+                await pic({ coolant: null, oil: null, gearbox: null, batteryPct: null, powerHp: null, torqueNm: 450 }, 'cold start, CDS battery 255, no polls yet: -- for battery, temps, gearbox and hp; torque 450');
+                await pollNow(bC);
+                assert.strictEqual(obdPid(0x0C), 1, 'OBD 0C (rpm) read once');
+                assert.strictEqual(obdPid(0x05), 1, 'OBD 05 (coolant) read once');
+                assert.strictEqual(obdPid(0x5C), 1, 'OBD 5C (oil) tried once');
+                assert.strictEqual(didCalled(0x18, 0x6000), 1, 'EGS 6000 read once');
+                assert.strictEqual(didCalled(0x12, 0x56F0), 1, 'DME 56F0 tried once');
+                await pic({ coolant: 55, oil: null, gearbox: 27, batteryPct: null, powerHp: expectHp, torqueNm: 450 }, 'OBD 5C NRC 0x12 does not block rpm/coolant: hp, ОЖ 55 °C, АКПП 27 °C; oil + battery honestly --');
+                // 5 s later: rpm re-read (fb window 2 s), 5C is NOT re-asked (unsupported PID remembered), 05 not yet due
+                advance(5000); lsC.calls.length = 0;
+                await pollNow(bC);
+                assert.strictEqual(obdPid(0x0C), 1, '5 s later: OBD 0C is read again — 5C NRC did not block other PIDs');
+                assert.strictEqual(obdPid(0x5C), 0, 'unsupported PID 5C is not polled again');
+                assert.strictEqual(obdPid(0x05), 0, 'OBD 05 keeps its 10 s refresh interval');
+                assert.strictEqual(didCalled(0x18, 0x6000), 0, 'gearbox keeps its 20 s refresh interval');
+                await pic({ coolant: 55, oil: null, gearbox: 27, batteryPct: null, powerHp: expectHp, torqueNm: 450 }, 'no blink 5 s later: values and hp stay');
+                // 11 s: coolant OBD 05 refreshed, 5C still not polled
+                advance(6000); lsC.calls.length = 0;
+                await pollNow(bC);
+                assert.strictEqual(obdPid(0x0C), 1, 'OBD 0C read at 11 s');
+                assert.strictEqual(obdPid(0x05), 1, 'OBD 05 refreshed at 11 s');
+                assert.strictEqual(obdPid(0x5C), 0, 'PID 5C still not polled (long unsupported mark)');
+                // 26 s: gearbox refreshed by EGS 6000, 5C still silent, 56F0 not before its 5 min cooldown
+                advance(15000); lsC.calls.length = 0;
+                push(lsC, FES1, 'statusActualValueTorque2', { actualValueTorqueCrankshaft: 2947 });   // refresh torque (same 450 N·m sample)
+                await pollNow(bC);
+                assert.strictEqual(didCalled(0x18, 0x6000), 1, 'EGS 6000 refreshed at ~26 s');
+                assert.strictEqual(obdPid(0x5C), 0, 'PID 5C never polled again');
+                assert.strictEqual(didCalled(0x12, 0x56F0), 0, '56F0 stays quiet during its 5 min cooldown');
+                await pic({ coolant: 55, oil: null, gearbox: 27, batteryPct: null, powerHp: expectHp, torqueNm: 450 }, 'gearbox refreshed without blink; torque refreshed');
+                // t = 301 s: 56F0 cooldown (5 min, separate from OBD PIDs) is over → asked once again; torque now older than 20 s → --
+                advance(275000); lsC.calls.length = 0;
+                await pollNow(bC);
+                assert.strictEqual(didCalled(0x12, 0x56F0), 1, '56F0 asked once again after its own 5 min cooldown');
+                assert.strictEqual(obdPid(0x5C), 0, 'PID 5C still not polled');
+                await pic({ coolant: 55, oil: null, gearbox: 27, batteryPct: null, powerHp: null, torqueNm: null }, 'torque older than its 20 s hold expires honestly to --; coolant/gearbox refreshed');
+                // CDS battery 78 appears: shown at once and kept 29 min, then honestly -- after 31 min without update
+                push(lsC, OBD1, 'statusBattery2', { conditionBatteryChargingCondition: 78 });
+                await pic({ coolant: 55, oil: null, gearbox: 27, batteryPct: 78, powerHp: null, torqueNm: null }, 'CDS battery 78 % appears on the widget');
+                advance(29 * 60000);
+                await pic({ coolant: null, oil: null, gearbox: null, batteryPct: 78, powerHp: null, torqueNm: null }, 'CDS battery 78 % is still kept after 29 min (30 min hold); OBD temps/gearbox (3 min / 2 min) expired meanwhile');
+                advance(2 * 60000);
+                await pic({ coolant: null, oil: null, gearbox: null, batteryPct: null, powerHp: null, torqueNm: null }, '31 min without refresh: battery honestly expires to -- too');
+                // systems page: ambient −10 °C; OBD coolant fallback works; oil is -- (no supported source)
+                push(lsC, ENV1, 'ExteriorTemperature', { temperatureExterior: 60 });
+                await pollNow(bC);
+                await bC.go(3);
+                const t3 = await bC.draw(); clean(t3);
+                const after = (label) => { const i = t3.indexOf(label); assert(i >= 0 && i + 1 < t3.length, 'systems row ' + label); return t3[i + 1]; };
+                assert.strictEqual(after('За бортом'), '-10 °C', 'ambient −10 °C on the systems page');
+                assert.strictEqual(after('ОЖ'), '55 °C', 'coolant from OBD 05 fallback on the systems page');
+                assert.strictEqual(after('Масло ДВС'), '-- °C', 'engine oil honestly -- (CDS silent, OBD 5C unsupported)');
+                assert.strictEqual(after('Масло АКПП'), '27 °C', 'gearbox oil from EGS 6000');
+                await wait(350);
+            } finally { try { rmdir(dirC); } catch (e) { /* ignore */ } }
+        });
+
+        /* ---------- 4g. engine temps: CDS values held 3 min, then OBD 05 fallback; oil CDS held and honestly -- without a source ---------- */
+        await withClock(1792000000000, async (advance) => {
+            const dirC = fs.mkdtempSync(path.join(os.tmpdir(), 'diaghub-'));
+            const lsC = liveSignals({
+                absent: ['de.bmw.infrastructure.analytics.BasicDataSet'],
+                answer: (target, sid, data) => {
+                    if (sid === 0x01) {
+                        if (target === 0x12 && data[0] === 0x0C) return [0x41, 0x0C, 0x2E, 0xE0];
+                        if (target === 0x12 && data[0] === 0x05) return [0x41, 0x05, 0x5F];         // 55 °C
+                        if (target === 0x12 && data[0] === 0x5C) return [0x7F, 0x01, 0x12];
+                        return [0x7F, 0x01, 0x11];
+                    }
+                    if (sid === 0x22) {
+                        const did = (data[0] << 8) | data[1];
+                        if (target === 0x18 && did === 0x6000) return [0x62, 0x60, 0x00, 0x43];
+                        return [0x7F, 0x22, 0x31];
+                    }
+                    return [0x7F, sid, 0x11];
+                },
+            });
+            try {
+                const bC = await boot(dirC, { demo: 'off', autoScan: false }, { live: lsC });
+                await wait(10);
+                const obdPid = (pid) => lsC.calls.filter((c) => c.sid === 0x01 && c.target === 0x12 && c.data.length === 1 && c.data[0] === pid).length;
+                const pic = async (exp, msg) => { const w = await bC.widget.draw({ spawnId: 1, big: false, visible: true }); samePic(w, Object.assign({ temp: (v) => v, tempU: '°C', demo: false }, exp), msg); };
+                push(lsC, OBD1, 'statusBattery2', { conditionBatteryChargingCondition: 78 });
+                push(lsC, OBD1, 'statusEngineTemperature', { temperatureEngineDrive: 138, temperatureEngineOilDrive: 148 });   // 90 °C / 100 °C
+                bC.setVisible(false); bC.widget.setActive(true); bC.widget.resetCells();
+                await pic({ coolant: 90, oil: 100, gearbox: null, batteryPct: 78, powerHp: null, torqueNm: null }, 'CDS ОЖ 90 °C и масло 100 °C (raw − 48)');
+                advance(120000);
+                await pic({ coolant: 90, oil: 100, gearbox: null, batteryPct: 78, powerHp: null, torqueNm: null }, '2 min later CDS temperatures are still held (no blink to --)');
+                advance(61000);                             // 181 s > 3 min hold
+                await pic({ coolant: null, oil: null, gearbox: null, batteryPct: 78, powerHp: null, torqueNm: null }, 'after 3 min without refresh ОЖ and oil honestly expire to --');
+                await pollNow(bC);
+                await pic({ coolant: 55, oil: null, gearbox: 27, batteryPct: 78, powerHp: null, torqueNm: null }, 'OBD 05 fallback brings ОЖ 55 °C; oil honestly -- (5C unsupported, CDS silent); CDS battery still kept');
+                push(lsC, OBD1, 'statusEngineTemperature', { temperatureEngineDrive: 148, temperatureEngineOilDrive: 155 });   // 100 / 107 °C
+                await pic({ coolant: 100, oil: 107, gearbox: 27, batteryPct: 78, powerHp: null, torqueNm: null }, 'fresh CDS temperatures win over OBD fallback (100 / 107 °C)');
+                advance(5000); lsC.calls.length = 0;
+                await pollNow(bC);
+                assert.strictEqual(obdPid(0x05), 0, 'OBD 05 not polled while SOME/IP temperatures are fresh (5 s < 10 s)');
+                advance(6000); lsC.calls.length = 0;        // 11 s since the CDS temperature
+                await pollNow(bC);
+                assert.strictEqual(obdPid(0x05), 1, 'OBD 05 polled once SOME/IP temperature is older than 10 s');
+                assert.strictEqual(obdPid(0x5C), 0, 'PID 5C not polled (unsupported)');
+                await pic({ coolant: 55, oil: 107, gearbox: 27, batteryPct: 78, powerHp: null, torqueNm: null }, 'newer OBD 05 ОЖ (55 °C) shown; oil 107 °C from CDS still held (3 min)');
+            } finally { try { rmdir(dirC); } catch (e) { /* ignore */ } }
+        });
+
+        /* ---------- 4h. torque/rpm: 20 s hold (no blink after 1–2 missed cycles), then honest --; hp = 0 at valid rpm 0;
+         * torque median filter suppresses a single-sample spike, a repeated new value passes; invalid 4095 is ignored ---------- */
+        await withClock(1793000000000, async (advance) => {
+            const dirC = fs.mkdtempSync(path.join(os.tmpdir(), 'diaghub-'));
+            const lsC = liveSignals({ answer: (target, sid) => (sid === 0x01 ? [0x7F, 0x01, 0x11] : [0x7F, sid, 0x31]) });
+            try {
+                const bC = await boot(dirC, { demo: 'off', autoScan: false }, { live: lsC });
+                await wait(10);
+                const expectHp = (450 * 3000 / 9549) * 1.35962;
+                const pic = async (exp, msg) => { const w = await bC.widget.draw({ spawnId: 1, big: false, visible: true }); samePic(w, Object.assign({ coolant: null, oil: null, gearbox: null, batteryPct: 78, temp: (v) => v, tempU: '°C', demo: false }, exp), msg); };
+                const torque = (raw) => push(lsC, FES1, 'statusActualValueTorque2', { actualValueTorqueCrankshaft: raw });
+                const rpm = (raw) => push(lsC, OBD1, 'statusEngineSpeed2', { actualValueRPMEngineCrankshaft: raw });
+                push(lsC, OBD1, 'statusBattery2', { conditionBatteryChargingCondition: 78 });
+                torque(2947); rpm(12000);                   // 450 Н·м, 3000 об/мин
+                bC.setVisible(false); bC.widget.setActive(true); bC.widget.resetCells();
+                await pic({ powerHp: expectHp, torqueNm: 450 }, 'hp = 450 × 3000 / 9549 × 1.35962 (~192), torque 450');
+                advance(6000);                              // старый буфер 5 с истёк бы, новый hold 20 с — не мигаем
+                await pic({ powerHp: expectHp, torqueNm: 450 }, '6 s without new samples: hp and torque stay (20 s hold, no blink)');
+                advance(15000);                             // 21 s > 20 s
+                await pic({ powerHp: null, torqueNm: null }, 'after 21 s without samples hp and torque honestly expire to --');
+                torque(2947); rpm(0);
+                await pic({ powerHp: 0, torqueNm: 450 }, 'rpm 0 is valid: hp = 0 (shown as 0, not --), torque 450');
+                rpm(12000);
+                await pic({ powerHp: expectHp, torqueNm: 450 }, 'rpm 3000 again → hp back');
+                torque(4095);
+                await pic({ powerHp: expectHp, torqueNm: 450 }, 'FES 4095 (invalid) does not erase torque 450');
+                torque(4047);                               // 4047 × 0.5 − 1023.5 = 1000 Н·м
+                await pic({ powerHp: expectHp, torqueNm: 450 }, 'single-sample torque spike to 1000 Nm is suppressed (still 450)');
+                torque(2947);
+                await pic({ powerHp: expectHp, torqueNm: 450 }, 'and stays 450 when the next sample is 450 again');
+                torque(4047);                               // history [1000, 450, 1000]: median 3 → 1000, EMA 0.5 → 725
+                await pic({ powerHp: (725 * 3000 / 9549) * 1.35962, torqueNm: 725 }, 'a real step 450 → 1000 Nm (next samples stay at 1000) passes the filter: 725 Nm (EMA) and matching hp');
+            } finally { try { rmdir(dirC); } catch (e) { /* ignore */ } }
+        });
+
+        /* ---------- 4i. gearbox oil: EGS 6000 updates ~20 s, invalid/timeout never overwrites the last value, 2 min hold ---------- */
+        await withClock(1794000000000, async (advance) => {
+            const dirC = fs.mkdtempSync(path.join(os.tmpdir(), 'diaghub-'));
+            let egs6000 = [0x62, 0x60, 0x00, 0x43];         // 27 °C
+            const lsC = liveSignals({
+                absent: ['de.bmw.infrastructure.analytics.BasicDataSet'],
+                answer: (target, sid, data) => {
+                    if (sid === 0x22) {
+                        const did = (data[0] << 8) | data[1];
+                        if (target === 0x18 && did === 0x6000) return egs6000;
+                        return [0x7F, 0x22, 0x31];
+                    }
+                    if (sid === 0x01) return [0x7F, 0x01, 0x11];
+                    return [0x7F, sid, 0x11];
+                },
+            });
+            try {
+                const bC = await boot(dirC, { demo: 'off', autoScan: false }, { live: lsC });
+                await wait(10);
+                const did6000 = () => lsC.calls.filter((c) => c.sid === 0x22 && c.target === 0x18 && ((c.data[0] << 8) | c.data[1]) === 0x6000).length;
+                const pic = async (g, msg) => { const w = await bC.widget.draw({ spawnId: 1, big: false, visible: true }); samePic(w, { coolant: null, oil: null, gearbox: g, batteryPct: 78, powerHp: null, torqueNm: null, temp: (v) => v, tempU: '°C', demo: false }, msg); };
+                push(lsC, OBD1, 'statusBattery2', { conditionBatteryChargingCondition: 78 });
+                bC.setVisible(false); bC.widget.setActive(true); bC.widget.resetCells();
+                await pollNow(bC);
+                assert.strictEqual(did6000(), 1, 'EGS 6000 read on the first poll');
+                await pic(27, 'gearbox oil 27 °C from EGS 6000');
+                advance(25000); lsC.calls.length = 0;
+                egs6000 = [0x62, 0x60, 0x00, 0xFF];         // 255 = invalid
+                await pollNow(bC);
+                assert.strictEqual(did6000(), 1, 'EGS 6000 re-read after 25 s');
+                await pic(27, 'invalid 255 from EGS 6000 does not overwrite 27 °C (no blink to --)');
+                advance(25000); lsC.calls.length = 0;       // t = 50 s
+                egs6000 = null;                             // timeout
+                await pollNow(bC);
+                await wait(700);                            // let the 1 s DID timeout finish
+                assert.strictEqual(did6000(), 1, 'EGS 6000 retried after timeout');
+                await pic(27, 'EGS timeout at 50 s: last valid 27 °C still held (120 s window)');
+                advance(75000);                             // t = 125 s > 120 s since the last valid read at t = 0
+                lsC.calls.length = 0;
+                await pic(null, 'at 125 s without a valid EGS reply the gearbox value honestly expires to --');
+                assert.strictEqual(did6000(), 0, 'drawing the widget does not trigger polls by itself');
+                egs6000 = [0x62, 0x60, 0x00, 0x43];
+                await pollNow(bC);
+                await pic(27, 'EGS 6000 answers again: 27 °C is back');
+            } finally { try { rmdir(dirC); } catch (e) { /* ignore */ } }
+        });
+
+        /* ---------- 4j. garbage OBD replies (215 °C, 0xFFFF rpm) are rejected, valid −40 °C oil passes; garbage neither
+         * poisons the display nor blocks the PID for good (unlike NRC 11/12/31) ---------- */
+        await withClock(1795000000000, async (advance) => {
+            const dirC = fs.mkdtempSync(path.join(os.tmpdir(), 'diaghub-'));
+            const lsC = liveSignals({
+                absent: ['de.bmw.infrastructure.analytics.BasicDataSet'],
+                answer: (target, sid, data) => {
+                    if (sid === 0x01) {
+                        if (target === 0x12 && data[0] === 0x05) return [0x41, 0x05, 0xFF];         // 215 °C — мусор
+                        if (target === 0x12 && data[0] === 0x0C) return [0x41, 0x0C, 0xFF, 0xFF];   // 16383.75 rpm — мусор
+                        if (target === 0x12 && data[0] === 0x5C) return [0x41, 0x5C, 0x00];         // 0 − 40 = −40 °C — валидно
+                        return [0x7F, 0x01, 0x11];
+                    }
+                    return [0x7F, sid, 0x31];
+                },
+            });
+            try {
+                const bC = await boot(dirC, { demo: 'off', autoScan: false }, { live: lsC });
+                await wait(10);
+                const obdPid = (pid) => lsC.calls.filter((c) => c.sid === 0x01 && c.target === 0x12 && c.data.length === 1 && c.data[0] === pid).length;
+                const pic = async (exp, msg) => { const w = await bC.widget.draw({ spawnId: 1, big: false, visible: true }); samePic(w, Object.assign({ gearbox: null, batteryPct: null, temp: (v) => v, tempU: '°C', demo: false }, exp), msg); };
+                push(lsC, FES1, 'statusActualValueTorque2', { actualValueTorqueCrankshaft: 2947 });   // 450 Н·м
+                bC.setVisible(false); bC.widget.setActive(true); bC.widget.resetCells();
+                await pollNow(bC);
+                await pic({ coolant: null, oil: -40, powerHp: null, torqueNm: 450 }, 'OBD 05 = 215 °C and OBD 0C = 0xFFFF are rejected; valid 5C = −40 °C passes; hp stays --');
+                advance(3000); lsC.calls.length = 0;
+                await pollNow(bC);
+                assert.strictEqual(obdPid(0x0C), 1, 'rpm PID 0C is retried after 2 s (garbage value does not block the PID)');
+                assert.strictEqual(obdPid(0x05), 0, 'coolant PID 05 waits its 8 s retry pause after a bad value');
+                assert.strictEqual(obdPid(0x5C), 0, 'oil value is fresh (10 s refresh)');
+                await pic({ coolant: null, oil: -40, powerHp: null, torqueNm: 450 }, 'still no invented values after 3 s');
+            } finally { try { rmdir(dirC); } catch (e) { /* ignore */ } }
+        });
+
+        console.log('diag_hub: ' + allow.length + ' allowed requests, ' + deny.length + ' blocked, model checks, ' + 5 + ' pages rendered, widget big+small (black M, six tiles, smooth temperature colours, hp/torque), battery/gearbox data-layer regressions, cold-start reliability (OBD PID isolation, holds, fallbacks, torque filter, getter polling).');
         console.log('M Vitals / Pulse Diagnostics read-only checks passed.');
     } finally {
         Module._load = load; global.setInterval = realSetInterval;

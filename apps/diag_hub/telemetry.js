@@ -21,6 +21,43 @@ const PEDAL = 'de.bmw.powertrain.AcceleratorPedal';
 const CC_MASTER = 'de.bmw.infotainment.checkcontrol.CheckControlMaster';
 const KOMBI2 = 'de.bmw.infotainment.KombiInterface_2';
 
+/* ---------- формулы датчиков (единая точка правки, если живая проверка выявит другие offset/источник) ----------
+ * CDS.statusEngineTemperature: temperatureEngineDrive / temperatureEngineOilDrive = °C + 48, 255 = нет значения;
+ *   масло ДВС в CDS идёт с тем же offset −48 (lim −40..170 °C); при подтверждении иного источника/формулы — менять здесь.
+ * CDS.statusBattery2: conditionBatteryChargingCondition = 0..100 % (0 — валидный 0 %, 255/null = нет значения).
+ * CDS.statusEngineSpeed2: actualValueRPMEngineCrankshaft × 0.25 (65535 = нет значения), 0..12000 об/мин.
+ * FES.statusActualValueTorque2: actualValueTorqueCrankshaft × 0.5 − 1023.5 (4095 = нет значения), отрицательный → 0.
+ * BasicDataSet: valueTemperatureTransmissionOil = °C + 48 (255 = нет значения); на этой G05 сервиса нет,
+ *   резерв — EGS 0x18 DID 6000/DA12 в main.js (константа GEARBOX_DIDS). */
+const CDS_COOLANT = Object.freeze({ k: 1, o: -48, bad: [255], lim: [-40, 160] });
+const CDS_OIL = Object.freeze({ k: 1, o: -48, bad: [255], lim: [-40, 170] });
+const CDS_BATTERY = Object.freeze({ lim: [0, 100] });
+const CDS_RPM = Object.freeze({ k: 0.25, bad: [65535], lim: [0, 12000] });
+const FES_TORQUE = Object.freeze({ k: 0.5, o: -1023.5, max: 4095, lim: [-2000, 2000] });
+const BASIC_GEARBOX = Object.freeze({ k: 1, o: -48, bad: [255], lim: [-40, 160] });
+/* Getter-поллинг SOME/IP (2000–3000 мс): машина шлёт поля «только при изменении», а getter возвращает текущее
+ * значение, поэтому свежесть не зависит от паузы между уведомлениями. Это чтение поля SOME/IP, не UDS-трафик.
+ * ENV.ExteriorTemperature getter'а не имеет — его не поллим. */
+const POLL_MS = Object.freeze({ cds: 2500, fes: 2500, v2: 2500 });
+/* Момент двигателя: медиана 3 + EMA (α = 0.5), чтобы одиночные выбросы/дребезг FES не дёргали Н·м и Л.С.
+ * Первое значение проходит без изменений (без задержки), после паузы > 2 с фильтр сбрасывается на новый семпл;
+ * реальные перепады (несколько семплов подряд) проходят полностью за 2–3 семпла. */
+const TORQUE_MEDIAN = 3, TORQUE_EMA_ALPHA = 0.5, TORQUE_RESET_MS = 2000;
+class TorqueFilter {
+    constructor() { this.reset(); }
+    reset() { this.last = []; this.ema = null; this.at = 0; }
+    push(v, now) {
+        if (typeof v !== 'number' || !isFinite(v)) return null;
+        const t = now == null ? Date.now() : now;
+        if (this.ema !== null && t - this.at > TORQUE_RESET_MS) this.reset();
+        this.last.push(v); if (this.last.length > TORQUE_MEDIAN) this.last.shift();
+        const s = this.last.slice().sort((a, b) => a - b), med = s[Math.floor((s.length - 1) / 2)];
+        this.ema = this.ema === null ? med : this.ema + TORQUE_EMA_ALPHA * (med - this.ema);
+        this.at = t;
+        return this.ema;
+    }
+}
+
 /** ids whose last five minutes are drawn as trends */
 const HISTORY_IDS = ['rpm', 'speed', 'coolant', 'oil', 'batteryPct', 'boost', 'torque', 'powerPct', 'gLong', 'gLat', 'yaw', 'pedal', 'steer'];
 const HISTORY_MS = 300000;
@@ -54,6 +91,7 @@ class Telemetry {
         this.cbs = [];
         this.cbsSba = null;
         this.subs = [];
+        this.torqueFilter = new TorqueFilter();
         this.demo = false;
         this.lastCarAt = 0;
         this.realAt = 0;
@@ -108,15 +146,15 @@ class Telemetry {
         };
 
         watch(CDS, {
-            statusEngineSpeed2: (v) => put('rpm', sc({ k: 0.25, bad: [65535], lim: [0, 12000] }, v && v.actualValueRPMEngineCrankshaft)),
+            statusEngineSpeed2: (v) => put('rpm', sc(CDS_RPM, v && v.actualValueRPMEngineCrankshaft)),
             statusEngineTemperature: (v) => {
-                put('coolant', v ? sc({ k: 1, o: -48, bad: [255], lim: [-40, 160] }, v.temperatureEngineDrive) : null);
-                put('oil', v ? sc({ k: 1, o: -48, bad: [255], lim: [-40, 170] }, v.temperatureEngineOilDrive) : null);
+                put('coolant', v ? sc(CDS_COOLANT, v.temperatureEngineDrive) : null);
+                put('oil', v ? sc(CDS_OIL, v.temperatureEngineOilDrive) : null);
             },
             statusBattery2: (v) => {
                 if (!v) return;
                 // 0..100 %; 255 = none. M.scaled keeps null/undefined out (Number(null) would turn into 0 %).
-                const pct = M.scaled(v.conditionBatteryChargingCondition, { lim: [0, 100] });
+                const pct = M.scaled(v.conditionBatteryChargingCondition, CDS_BATTERY);
                 if (pct === null) this.clear('batteryPct'); else put('batteryPct', pct);
             },
             statusEngineStatus: (v) => {
@@ -132,7 +170,7 @@ class Telemetry {
                 put('roll', v ? sc({ k: 0.005, o: -163.84, bad: [65535], lim: [-400, 400] }, v.wankgeschwindigkeitSchwerpunkt) : null);
                 put('pitch', v ? sc({ k: 0.005, o: -163.84, bad: [65535], lim: [-400, 400] }, v.nickgeschwindigkeitSchwerpunkt) : null);
             },
-        });
+        }, { pollMs: POLL_MS.cds });
 
         watch(CDS2, {
             statusLongitudinalAccelerationMassCenter: (v) => put('gLong', v ? sc({ k: 0.002 / M.G0, o: -65 / M.G0, bad: [65535], lim: [-3, 3] }, v.longitudinalAccelerationCentreOfGravity) : null),
@@ -146,12 +184,14 @@ class Telemetry {
                 const x = v && v.fluidLevelEngineOilRelative, m = { MOTOROELSTAND_UNTER_MINIMUM: 'Ниже минимума', MOTOROELSTAND_AM_MINIMUM: 'На минимуме', MOTOROELSTAND_1_4: '1/4', MOTOROELSTAND_2_4: '2/4', MOTOROELSTAND_3_4: '3/4', MOTOROELSTAND_4_4: 'Максимум', MOTOROELSTAND_5_4: 'Выше максимума', MOTOROELSTAND_UEBERFUELLT: 'Перелив', MOTOROELSTAND_OK: 'ОК', SERVICEFUNKTION_AKTIV: 'Измеряется', 0: 'Ниже минимума', 1: 'На минимуме', 2: '1/4', 3: '2/4', 4: '3/4', 5: 'Максимум', 6: 'Выше максимума', 7: 'Перелив', 13: 'ОК', 14: 'Измеряется' };
                 put('oilLevel', x !== undefined && x !== null && m[x] ? m[x] : null);
             },
-        });
+        }, { pollMs: POLL_MS.v2 });
 
         watch(FES, {
             statusActualValueTorque2: (v) => {
-                const tq = v ? sc({ k: 0.5, o: -1023.5, max: 4095, lim: [-2000, 2000] }, v.actualValueTorqueCrankshaft) : null;
-                put('torque', tq === null ? null : Math.max(0, tq));
+                const tq = v ? sc(FES_TORQUE, v.actualValueTorqueCrankshaft) : null;
+                // 4095 / вне диапазона: не затираем последнее хорошее значение (оно живёт до конца окна удержания)
+                if (tq === null) return;
+                put('torque', Math.max(0, this.torqueFilter.push(Math.max(0, tq), Date.now())));
             },
             statusVehicleDynamicEngine: (v) => {
                 const p = v ? sc({ bad: [255], lim: [0, 100] }, v.displaySportEnginePower) : null;
@@ -162,7 +202,7 @@ class Telemetry {
                 const b = sc({ k: 0.01, bad: [255], lim: [-1, 4] }, raw);
                 put('boost', b);
             },
-        });
+        }, { pollMs: POLL_MS.fes });
 
         watch(VEH, {
             statusNewCurrentUnitsStatusExt: (v) => {
@@ -193,7 +233,7 @@ class Telemetry {
         watch(BASIC, {
             basicDataSet: (v) => {
                 if (!v) return;
-                const t = sc({ k: 1, o: -48, bad: [255], lim: [-40, 160] }, v.valueTemperatureTransmissionOil);
+                const t = sc(BASIC_GEARBOX, v.valueTemperatureTransmissionOil);
                 if (t === null) this.clear('gearbox'); else put('gearbox', t);
             },
         });
@@ -264,4 +304,4 @@ class Telemetry {
     refreshCheckControl() { this.cc = M.checkControl(this.ccBasic, this.ccNames); this.onCc(this.cc); }
 }
 
-module.exports = { Telemetry, HISTORY_IDS, HISTORY_MS, MIN_STEP_MS, gearOf };
+module.exports = { Telemetry, HISTORY_IDS, HISTORY_MS, MIN_STEP_MS, gearOf, TorqueFilter, POLL_MS, CDS_COOLANT, CDS_OIL, CDS_BATTERY, CDS_RPM, FES_TORQUE, BASIC_GEARBOX };
