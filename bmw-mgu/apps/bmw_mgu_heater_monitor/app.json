@@ -2,7 +2,7 @@
   "id": "bmw_mgu_heater_monitor",
   "title": "BMW · Webasto Monitor (тест)",
   "description": "Тестовый монитор: штатные сигналы и ограниченное ручное чтение статуса IHKA на стоянке; отдельное демо.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "vendor": "BMW-MGU",
   "mguHmi": [
     "ID7"
@@ -56,7 +56,8 @@
     "de.bmw.infotainment.vehicle.CDS": {
       "_optional": "Проверенные в исходниках Winter Health поля температуры двигателя и SOC",
       "statusEngineTemperature": "rs",
-      "statusBattery2": "rs"
+      "statusBattery2": "rs",
+      "statusHandBrake": "rs"
     },
     "de.bmw.infrastructure.EnvironmentalInformation": {
       "_optional": "Наружная температура",
@@ -79,6 +80,15 @@
       "_broadcasts": [
         "sendTasuResponse"
       ]
+    },
+    "de.bmw.infrastructure.VehicleInformation": {
+      "_optional": "Положение селектора; только чтение",
+      "statusGearboxDrive": "rs",
+      "DataPowerTrain2": "rs"
+    },
+    "de.bmw.powertrain.Powertrain": {
+      "_optional": "Положение селектора на приборной панели",
+      "dataDisplayGearboxSecure": "rs"
     }
   }
 }

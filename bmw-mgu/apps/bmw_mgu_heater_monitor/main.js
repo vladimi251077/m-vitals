@@ -6,14 +6,27 @@ const {ReadOnlyDiag}=require('./kit/readonly-diag');
 const {fromValue,powerOn}=require('./kit/condition');
 const {session}=require('./read-session');
 const {display}=require('./heater-status');
+const {parked,format}=require('./parking-guard');
+const Car=require('./kit/car');
 const {colors,card,text}=ui;
 const warm='#ffaf69', cool='#63bde4', ink='#e7f2ff', muted='#8297a9', grey='#3d5164';
 function create(ctx,redraw) {
   let demo=false,stage=2,phase=0,prior='',lastRender=0,visible=ctx.ui.isVisible('MAIN'),subsession=null;
   const data=model.store(Date.now);
-  let speed=null,speedAt=0,carState=null,carAt=0,power=false,powerAt=0;
   const now=Date.now;
-  const allowed=()=>visible&&!demo&&speed===0&&now()-speedAt<=6500&&(carState===5||carState===7)&&now()-carAt<=12000&&power===true&&now()-powerAt<=12000;
+  let parking={};
+  const guardInput=()=>Object.assign({visible,demo},parking);
+  const reason=()=>parked(guardInput(),now());
+  const allowed=()=>reason()===null;
+  function record(key,value){parking[key]={value,at:now()};guard();}
+  // Retain distinct gear sources so a positive indication cannot mask a contradictory one.
+  const gears={};
+  function gear(source,value){
+    gears[source]={value,at:now()};
+    const good=Object.keys(gears).map(k=>gears[k]).filter(x=>x.value&&now()-x.at<=12000);
+    const contradiction=good.find(x=>x.value!=='P');
+    parking.gear=contradiction||good.find(x=>x.value==='P')||{value:null,at:now()};guard();
+  }
   const monitor=session({now,allowed,createLink:async()=>{
     const restricted=Object.assign({},ctx.signals,{call(proxy,method,params,timeout){
       const bytes=params&&params.udsData;
@@ -22,15 +35,18 @@ function create(ctx,redraw) {
     }});
     const r=new ReadOnlyDiag(restricted,ctx.log,{gapMs:1000,silentAfter:2});await r.init();return r;
   }});
-  function guard(){if(monitor.isEnabled()&&!allowed())monitor.stop('Пауза: стоянка не подтверждена');}
+  function guard(){if(monitor.isEnabled()&&!allowed())monitor.stop('Пауза: '+reason());}
   const safety=[
-    ['de.bmw.infotainment.vehicle.Vehicle2','1',{statusCarSpeed2(v){const x=v&&v.speedVehicleCentreOfGravity;speed=Number.isInteger(x)&&x>=0&&x<65535?x:null;speedAt=now();guard();}}],
-    ['de.bmw.infrastructure.VehicleCondition','1',{VehicleCondition(v){carState=fromValue(v,true);carAt=now();guard();},vehicleConditionNoCrc(v){carState=fromValue(v,true);carAt=now();guard();}}],
-    ['de.bmw.infotainment.lifecycle.lifecycle.Lifecycle','Front',{powerStateDetailed(v){power=powerOn(v)===true;powerAt=now();guard();}}]
+    ['de.bmw.infotainment.vehicle.Vehicle2','1',{statusCarSpeed2(v){const x=v&&v.speedVehicleCentreOfGravity;record('speed',Number.isInteger(x)&&x>=0&&x<65535?x:null);}}],
+    ['de.bmw.infrastructure.VehicleCondition','1',{VehicleCondition(v){record('car',fromValue(v,true));},vehicleConditionNoCrc(v){record('car',fromValue(v,true));}}],
+    ['de.bmw.infotainment.lifecycle.lifecycle.Lifecycle','Front',{powerStateDetailed(v){record('power',powerOn(v));}}],
+    ['de.bmw.infotainment.vehicle.CDS','1',{statusHandBrake(v){const x=v&&v.statusContactHandBrake;record('brake',x==='HANDBREMSE_ANGEZOGEN'||x===2?true:x==='HANDBREMSE_GELOEST'||x===1?false:null);}}],
+    ['de.bmw.infrastructure.VehicleInformation','1',{statusGearboxDrive(v){const x=v&&v.statusActualStageDrive;gear('stage',({P:'P',R:'R',N:'N',D:'D',1:'P',2:'R',3:'N',4:'D'})[x]);},DataPowerTrain2(v){const x=Car.selectionOf(v&&v.statusGearSelectionDrive);gear('selection',x&&x.stage);}}],
+    ['de.bmw.powertrain.Powertrain','1',{dataDisplayGearboxSecure(v){const x=Car.displayGearOf(v);gear('display',x&&x.stage);}}]
   ];
   function close(){
     const old=subsession;subsession=null;
-    data.clear(); speed=null;speedAt=0;carState=null;carAt=0;power=false;powerAt=0;monitor.stop();
+    data.clear(); parking={};Object.keys(gears).forEach(k=>delete gears[k]);monitor.stop();
     if(old)old.subs.forEach(x=>{if(x&&x.shutdown)Promise.resolve(x.shutdown()).catch(()=>{});});
   }
   function sync(){
@@ -81,7 +97,7 @@ function create(ctx,redraw) {
     const s=current(),cabin=demo?model.flowAllowed(s,'Cabin'):s.pumpPct>0&&s.valvePct===100,engine=demo?model.flowAllowed(s,'Engine'):s.pumpPct>0&&s.valvePct===0;
     card(cv,24,128,1000,308);card(cv,1040,128,536,308);
     // Functional schematic, not a workshop plumbing drawing; no inferred real movement.
-    text(cv,'УСЛОВНАЯ СХЕМА КОНТУРА',42,154,17,muted);
+    text(cv,'УСЛОВНАЯ СХЕМА КОНТУРА',42,154,17,muted);if(!demo)text(cv,format(guardInput(),now()),350,154,15,muted);
     const state=s.heaterState==null?'Нет данных':s.heaterState;
     const t=s.heaterTemp==null?'—':s.heaterTemp+' °C';
     pipe(cv,[[182,254],[262,254],[262,214],[405,214],[405,254],[536,254]],cabin||engine,warm);
@@ -118,11 +134,11 @@ function create(ctx,redraw) {
     title:'BMW · Webasto Monitor',
     status:()=>demo?'ДЕМО · '+model.stages[stage].label+' · значения симулированы, авто не управляется':'BMW · '+monitor.status()+' · серое / «—» = нет данных',
     actions:()=>[
-      {label:monitor.isEnabled()?'Стоп IHKA':'Читать IHKA',run(){if(demo){demo=false;sync();return;}if(monitor.isEnabled())monitor.stop();else monitor.start();}},
+      {label:monitor.isEnabled()?'Стоп IHKA':'Читать IHKA',run(){if(demo){demo=false;sync();return;}if(monitor.isEnabled())monitor.stop();else if(!allowed())monitor.stop(reason());else monitor.start();}},
       {label:'Демо (стенд)',run(){demo=true;stage=2;sync();}},
       {label:demo?'Этап: '+model.stages[stage].label:'Этап демо',run(){if(demo)stage=(stage+1)%model.stages.length;}}
     ],
-    tick(){const t=Date.now();if(t-lastRender<200)return false;lastRender=t;phase=(phase+8)%300;if(!demo)monitor.poll();const s=current(),key=JSON.stringify([s,monitor.status()]);if(key===prior&&!model.flowAllowed(s,'Cabin')&&!model.flowAllowed(s,'Engine')&&!(s.pumpPct>0&&(s.valvePct===0||s.valvePct===100)))return false;prior=key;return true;},
+    tick(){const t=Date.now();if(t-lastRender<200)return false;lastRender=t;phase=(phase+8)%300;if(!demo)monitor.poll();const s=current(),key=JSON.stringify([s,monitor.status(),demo?'':format(guardInput(),now())]);if(key===prior&&!model.flowAllowed(s,'Cabin')&&!model.flowAllowed(s,'Engine')&&!(s.pumpPct>0&&(s.valvePct===0||s.valvePct===100)))return false;prior=key;return true;},
     draw
   };
 }

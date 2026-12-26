@@ -2,6 +2,9 @@
 const assert=require('node:assert/strict');
 const {decode,display}=require('../apps/bmw_mgu_heater_monitor/heater-status');
 const {session}=require('../apps/bmw_mgu_heater_monitor/read-session');
+const {parked,format}=require('../apps/bmw_mgu_heater_monitor/parking-guard');
+const at=(v,t=1000)=>({value:v,at:t}); const p={visible:true,demo:false,speed:at(0),car:at(10),power:at(true)};
+assert.ok(parked(p,1000));assert.equal(parked(Object.assign({},p,{gear:at('P')}),1000),null);assert.equal(parked(Object.assign({},p,{brake:at(true)}),1000),null);assert.ok(parked(Object.assign({},p,{gear:at('D'),brake:at(true)}),1000));assert.ok(parked(Object.assign({},p,{gear:at('P'),speed:at(1)}),1000));assert.ok(parked(Object.assign({},p,{gear:at('P')}),13001));assert.ok(parked(Object.assign({},p,{gear:at('P'),car:at(3)}),1000));assert.equal(parked(Object.assign({},p,{car:at(7)}),1000),null);assert.ok(format(p,1000).includes('Скорость 0.0'));console.log('PASS parking guard: engine-ready only with P/brake and fresh zero speed; blocked driving, stale or asleep');
 const off=Buffer.from('62d8cc710000804400000000000000','hex');
 const d=decode(off); assert.equal(d.heaterState,'Выключен / ожидание');assert.equal(d.voltage,12.8);assert.equal(d.heaterTemp,28);assert.equal(d.pumpPct,0);assert.equal(d.valvePct,0);assert.equal(d.powerPct,0);
 const off2=decode(Buffer.from('62d8cc710000814500000000000000','hex'));assert.equal(off2.voltage,12.9);assert.equal(off2.heaterTemp,29);
