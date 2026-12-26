@@ -6,7 +6,8 @@ const {ReadOnlyDiag}=require('./kit/readonly-diag');
 const {fromValue,powerOn}=require('./kit/condition');
 const {session}=require('./read-session');
 const {display,lamps}=require('./heater-status');
-const {parked,format}=require('./parking-guard');
+const {parked,drive,format}=require('./parking-guard');
+const {tripLog}=require('./trip-log');
 const Car=require('./kit/car');
 const {colors,card,text}=ui;
 const warm='#ffaf69', cool='#63bde4', ink='#e7f2ff', muted='#8297a9', grey='#3d5164';
@@ -16,8 +17,11 @@ function create(ctx,redraw) {
   const now=Date.now;
   let parking={};
   const guardInput=()=>Object.assign({visible,demo:false},parking);
-  const reason=()=>parked(guardInput(),now());
+  const reason=()=>drive(guardInput(),now());
   const allowed=()=>reason()===null;
+  const startReason=()=>parked(guardInput(),now());
+  const driving=()=>parking.car&&parking.car.value===10&&parking.speed&&parking.speed.value>0;
+  const book=tripLog(ctx.dataDir,now);
   function record(key,value){parking[key]={value,at:now()};guard();}
   // Retain distinct gear sources so a positive indication cannot mask a contradictory one.
   const gears={};
@@ -27,11 +31,13 @@ function create(ctx,redraw) {
     const contradiction=good.find(x=>x.value!=='P');
     parking.gear=contradiction||good.find(x=>x.value==='P')||{value:null,at:now()};guard();
   }
-  const monitor=session({now,allowed,createLink:async()=>{
+  const monitor=session({now,allowed,startAllowed:()=>startReason()===null,interval:()=>startReason()===null?5000:10000,onStart:()=>book.begin(),onStop:r=>book.end(r),onSample:s=>book.record(s,parking.speed&&parking.speed.value),createLink:async()=>{
+    let lastTasuAt=null;
     const restricted=Object.assign({},ctx.signals,{call(proxy,method,params,timeout){
       const bytes=params&&params.udsData;
       if(!monitor.isEnabled()||!allowed()||method!=='sendTasuRequest'||!params||params.targetAddress!==0x78||params.serviceID!==0x22||params.subroutineID!==0||params.udsDataLength!==2||!bytes||bytes.length!==2||bytes[0]!==0xd8||bytes[1]!==0xcc)throw new Error('Heater status only; stopped or unsupported request');
-      return ctx.signals.call(proxy,method,params,timeout);
+      if(driving()&&lastTasuAt!==null&&now()-lastTasuAt<10000)throw new Error('No diagnostic transport retry in motion');
+      lastTasuAt=now();return ctx.signals.call(proxy,method,params,timeout);
     }});
     const r=new ReadOnlyDiag(restricted,ctx.log,{gapMs:1000,silentAfter:2});await r.init();return r;
   }});
@@ -79,6 +85,7 @@ function create(ctx,redraw) {
     cv.polyline(pts,12,grey);
     if(!on)return;
     cv.polyline(pts,10,color);
+    if(driving())return; // Static route and status lamps on the road; no animated dots.
     const lengths=[];let total=0;
     for(let i=1;i<pts.length;i++){const dx=pts[i][0]-pts[i-1][0],dy=pts[i][1]-pts[i-1][1];total+=Math.sqrt(dx*dx+dy*dy);lengths.push(total);}
     for(let dist=phase%30;dist<total;dist+=30){
@@ -111,7 +118,7 @@ function create(ctx,redraw) {
     box(cv,58,200,124,90,'WEBASTO',t,tones[ind.heater.tone]);
     chip(cv,54,187,'',ind.heater,16);
     cv.circle(337,214,31,'#1c2b3a');cv.arc(337,214,29,31,0,360,(s.pumpFeedback==='Работает'||s.pumpPct>0)?cool:grey);
-    for(let j=0;j<3;j++){const a=j*Math.PI*2/3+((s.pumpFeedback==='Работает'||s.pumpPct>0)?phase/12:0);cv.line(337,214,337+20*Math.cos(a),214+20*Math.sin(a),6,cabin||engine?cool:grey);}
+    for(let j=0;j<3;j++){const a=j*Math.PI*2/3+((s.pumpFeedback==='Работает'||s.pumpPct>0)&&!driving()?phase/12:0);cv.line(337,214,337+20*Math.cos(a),214+20*Math.sin(a),6,cabin||engine?cool:grey);}
     lamp(cv,286,172,ind.pump.tone);text(cv,'НАСОС',337,177,20,ink,{align:'center'});
     text(cv,ind.pump.label+(s.pumpPct==null?'':' · '+s.pumpPct+'%'),337,266,18,tones[ind.pump.tone],{align:'center'});
     cv.circle(536,254,31,'#1c2b3a');cv.arc(536,254,28,30,0,360,s.valveFeedback&&s.valveFeedback!=='Неизвестно'?warm:grey);
@@ -133,14 +140,18 @@ function create(ctx,redraw) {
     chip(cv,1069,377,'Топл. насос',ind.fuel,16);text(cv,s.meterHz==null?'—':s.meterHz.toFixed(2)+' Гц',1440,377,16,ink);
     chip(cv,1069,401,'Свеча',ind.glow,16);text(cv,s.plugPwm==null?'—':s.plugPwm+' %',1440,401,16,ink);
     text(cv,'Фаза: '+(s.heaterCode==null?'—':'0x'+s.heaterCode.toString(16).toUpperCase())+' · '+(s.inhibit==null?'причина запрета неизвестна':s.inhibit),1060,425,15,muted);
+    const log=book.summary();
+    text(cv,(log.active?'ЗАПИСЬ ПОЕЗДКИ':'ПОСЛЕДНЯЯ ЗАПИСЬ')+' · замеров '+log.count+' · в движении '+log.moving,28,472,19,ink,{font:'bold'});
+    const peak=log.maxPower==null?'—':log.maxPower+'%', temp=log.maxTemp==null?'—':log.maxTemp+' °C';
+    text(cv,'Нагрев >0: '+log.heating+' из '+log.known+' замеров в движении · максимум '+peak+' / '+temp+(log.stored?'':' · только память'),28,500,18,muted);
   }
   return {
     title:'BMW · Webasto Monitor',
     status:()=> 'BMW · '+monitor.status()+' · только фактические данные',
     actions:()=>[
-      {label:monitor.isEnabled()?'Остановить чтение IHKA':'Читать IHKA',run(){if(monitor.isEnabled())monitor.stop();else if(!allowed())monitor.stop(reason());else monitor.start();}}
+      {label:monitor.isEnabled()?'Остановить наблюдение':'Начать наблюдение',run(){if(monitor.isEnabled())monitor.stop();else if(startReason()!==null)monitor.stop(startReason());else monitor.start();}}
     ],
-    tick(){const t=Date.now();if(t-lastRender<200)return false;lastRender=t;phase=(phase+8)%300;monitor.poll();const s=current(),key=JSON.stringify([s,monitor.status(),format(guardInput(),now())]);if(key===prior&&!(s.pumpPct>0&&(s.valvePct===0||s.valvePct===100)))return false;prior=key;return true;},
+    tick(){const t=Date.now();if(t-lastRender<200)return false;lastRender=t;phase=(phase+8)%300;monitor.poll();const s=current(),key=JSON.stringify([s,monitor.status(),format(guardInput(),now()),book.summary()]);if(key===prior&&!( !driving()&&s.pumpPct>0&&(s.valvePct===0||s.valvePct===100)))return false;prior=key;return true;},
     draw
   };
 }

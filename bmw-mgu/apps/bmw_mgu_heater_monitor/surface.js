@@ -28,9 +28,9 @@ function start(ctx, create) {
         app.draw(cv);
         if (cv.own) {
             const actions = app.actions();
-            const width = Math.floor((W - 48 - (actions.length - 1) * 12) / actions.length);
+            const width = 536;
             actions.forEach((action, index) => {
-                const x = 24 + index * (width + 12);
+                const x = 1040 + index * (width + 12);
                 card(cv, x, 450, width, 54);
                 text(cv, action.label, x + width / 2, 486, 23, colors.text, { align: 'center', font: 'bold' });
                 cv.target(x, 450, width, 54, () => activate(index), 'local-action-' + index, 14);

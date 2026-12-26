@@ -38,10 +38,10 @@ async function main(){
  fs.writeFileSync(path.join(qa,'live-confirmed-signals-mock.png'),frame);
  watchers[2].statusCarSpeed2({speedVehicleCentreOfGravity:0});watchers[3].VehicleCondition({statusConditionVehicle:10});watchers[4].powerStateDetailed({powerStateDetailed:'FULL_ON_USER_ON'});await hu.handlers.BTN_1();await flush();assert.equal(requests.length,0);watchers[6].DataPowerTrain2({statusGearSelectionDrive:'P'});watchers[5].statusHandBrake({statusContactHandBrake:'HANDBREMSE_ANGEZOGEN'});
  await hu.handlers.BTN_1();await new Promise(r=>setTimeout(r,220));await hu.loopFn();await flush();await flush();await new Promise(r=>setTimeout(r,220));await hu.loopFn();assert.equal(requests.length,1);fs.writeFileSync(path.join(qa,'synthetic-ihka-status-lamps.png'),frame);const initial=Buffer.from(frame);await new Promise(r=>setTimeout(r,220));await hu.loopFn();assert.ok(!frame.equals(initial),'reported circulation animation');assert.equal(requests.length,1);fs.writeFileSync(path.join(qa,'synthetic-ihka-status-lamps-next.png'),frame);
- watchers[2].statusCarSpeed2({speedVehicleCentreOfGravity:1});await new Promise(r=>setTimeout(r,220));await hu.loopFn();assert.equal(requests.length,1);
+ watchers[6].DataPowerTrain2({statusGearSelectionDrive:'_3'});watchers[5].statusHandBrake({statusContactHandBrake:'HANDBREMSE_GELOEST'});watchers[2].statusCarSpeed2({speedVehicleCentreOfGravity:2048});await new Promise(r=>setTimeout(r,220));await hu.loopFn();assert.equal(requests.length,1);const moving=Buffer.from(frame);await new Promise(r=>setTimeout(r,220));await hu.loopFn();assert.ok(frame.equals(moving),'Animations should stop in drive');fs.writeFileSync(path.join(qa,'synthetic-driving-monitor.png'),frame);
  assert.equal(typeof hu.handlers.BTN_2,'undefined'); // no demo buttons on the main screen
  await visibleHandler('MAIN',false);await flush();assert.equal(closed,8);
- console.log('PASS iDrive simulator: one manual read, status lamps, animated reported routing, stops on motion/hide; no demo controls');
+ console.log('PASS iDrive simulator: one manual read, status lamps, animated reported routing, static in motion, stops on hide; no demo controls');
  process.exit(0);
 }
 main().catch(e=>{console.error(e);process.exit(1)});
