@@ -38,11 +38,11 @@ const BASIC_GEARBOX = Object.freeze({ k: 1, o: -48, bad: [255], lim: [-40, 160] 
 /* Getter-поллинг SOME/IP (2000–3000 мс): машина шлёт поля «только при изменении», а getter возвращает текущее
  * значение, поэтому свежесть не зависит от паузы между уведомлениями. Это чтение поля SOME/IP, не UDS-трафик.
  * ENV.ExteriorTemperature getter'а не имеет — его не поллим. */
-const POLL_MS = Object.freeze({ cds: 2500, fes: 2500, v2: 2500 });
+const POLL_MS = Object.freeze({ cds: 3500, fes: 3500, v2: 3500 });
 /* Момент двигателя: медиана 3 + EMA (α = 0.5), чтобы одиночные выбросы/дребезг FES не дёргали Н·м и Л.С.
  * Первое значение проходит без изменений (без задержки), после паузы > 2 с фильтр сбрасывается на новый семпл;
  * реальные перепады (несколько семплов подряд) проходят полностью за 2–3 семпла. */
-const TORQUE_MEDIAN = 3, TORQUE_EMA_ALPHA = 0.5, TORQUE_RESET_MS = 2000;
+const TORQUE_MEDIAN = 3, TORQUE_EMA_ALPHA = 0.6, TORQUE_RESET_MS = 8000;
 class TorqueFilter {
     constructor() { this.reset(); }
     reset() { this.last = []; this.ema = null; this.at = 0; }

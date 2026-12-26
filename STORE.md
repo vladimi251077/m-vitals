@@ -6,7 +6,7 @@ an app store for BMW iDrive 7 / iDrive 8 head units. The `apps/*` catalog source
 | id | kind | what |
 |---|---|---|
 | `car_vitals` | app | M Vitals 2.28.8 |
-| `diag_hub` | app | Pulse Диагностика 1.3.6 — диагностика в стиле BMW M, только чтение, русский интерфейс, виджет главного экрана (чёрный BMW M, Л.С./Н/м, плавный цвет температур, без PULSE и ошибок) |
+| `diag_hub` | app | Pulse Диагностика 1.3.7 — диагностика в стиле BMW M, только чтение, русский интерфейс, виджет главного экрана (чёрный BMW M, Л.С./Н/м, плавный цвет температур); надёжные датчики: заряд АКБ, ОЖ/масло ДВС/АКПП, момент и обороты |
 | `bmw_mgu` | app | BMW-MGU 0.1.2, instruments, temperature history and manual DME fault reading |
 | `bmw_mgu_redline` | app | BMW-MGU Redline 0.1.0, rev counter, shift cues and shift history on the central display |
 | `bmw_mgu_live_data` | app | BMW-MGU Live Data 0.1.0, configurable instruments and trip history |
