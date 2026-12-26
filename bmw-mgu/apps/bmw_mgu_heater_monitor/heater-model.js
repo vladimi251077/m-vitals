@@ -1,5 +1,5 @@
 'use strict';
-// The exact heater/valve/pump feedback mapping is not known for this vehicle.
+// Baseline SOME/IP data; heater status is decoded separately.
 // Decoder below is based on the existing Winter Health app. No UDS or write calls.
 const sources = [
   ['de.bmw.infotainment.vehicle.CDS','1', ['statusEngineTemperature','statusBattery2']],
@@ -28,12 +28,4 @@ function store(now) {
     }
   };
 }
-const stages=[
-  {label:'ОЖИДАНИЕ',heaterState:'Выключен',heaterTemp:20,coolant:34,outside:-10,soc:80,voltage:12.4,pumpCommand:'Выкл.',pumpFeedback:'Нет вращения',valveCommand:'Салон',valveFeedback:'Салон',flowCabin:false,flowEngine:false,inlet:20,outlet:20,inhibit:'Нет запроса'},
-  {label:'РОЗЖИГ',heaterState:'Розжиг',heaterTemp:35,coolant:34,outside:-10,soc:79,voltage:12.1,pumpCommand:'Вкл.',pumpFeedback:'Работает',valveCommand:'Салон',valveFeedback:'Салон',flowCabin:true,flowEngine:false,inlet:25,outlet:35,inhibit:'—'},
-  {label:'ОТОПЛЕНИЕ',heaterState:'Горение',heaterTemp:84,coolant:35,outside:-10,soc:78,voltage:12.2,pumpCommand:'Вкл.',pumpFeedback:'Работает',valveCommand:'Салон',valveFeedback:'Салон',flowCabin:true,flowEngine:false,inlet:55,outlet:84,inhibit:'—'},
-  {label:'УСЛОВНЫЙ КОНТУР ДВИГАТЕЛЯ (НЕ ПОДТВЕРЖДЁН)',heaterState:'Горение',heaterTemp:76,coolant:48,outside:-10,soc:77,voltage:12.2,pumpCommand:'Вкл.',pumpFeedback:'Работает',valveCommand:'Двигатель',valveFeedback:'Двигатель',flowCabin:false,flowEngine:true,inlet:46,outlet:76,inhibit:'Стендовая модель'},
-  {label:'ПРОДУВКА',heaterState:'Остывание',heaterTemp:58,coolant:35,outside:-10,soc:78,voltage:12.3,pumpCommand:'Вкл.',pumpFeedback:'Работает',valveCommand:'Салон',valveFeedback:'Неизвестно',flowCabin:null,flowEngine:null,inlet:48,outlet:58,inhibit:'Завершение цикла'}
-];
-function flowAllowed(s,branch){return s['flow'+branch]===true&&s.pumpFeedback==='Работает';}
-module.exports={sources,store,stages,flowAllowed};
+module.exports={sources,store};

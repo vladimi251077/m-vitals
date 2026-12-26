@@ -10,19 +10,15 @@ store.handlers.ExteriorTemperature({temperatureExterior:60});
 store.handlers.statusBattery2({conditionBatteryChargingCondition:80});
 assert.equal(store.snapshot().coolant,35);assert.equal(store.snapshot().outside,-10);assert.equal(store.snapshot().soc,80);
 ['voltage','heaterTemp','heaterState','pumpCommand','pumpFeedback','valveCommand','valveFeedback','flowCabin','flowEngine','inlet','outlet','inhibit'].forEach(k=>assert.equal(store.snapshot()[k],null));
-assert.equal(model.flowAllowed(store.snapshot(),'Cabin'),false);
-assert.equal(model.flowAllowed(model.stages[2],'Cabin'),true);
-assert.equal(model.flowAllowed(model.stages[2],'Engine'),false);
-assert.equal(model.flowAllowed(model.stages[4],'Cabin'),false);assert.equal(model.flowAllowed(model.stages[3],'Engine'),true);
 store.handlers.statusEngineTemperature({temperatureEngineDrive:255});assert.equal(store.snapshot().coolant,null);
 now+=22001;assert.equal(store.snapshot().soc,null);
-console.log('PASS model: scaling, stale/invalid, no unconfirmed heater values, no invented flow, demo separate');
+console.log('PASS model: scaling, stale/invalid, no unconfirmed heater values, no invented flow');
 let frame,visibleHandler, watchers=[],closed=0,diagWatchers=[],requests=[],onResponse;
 const fake={
  async watch(iface,instance,handlers,_log,opts){
   assert.ok(model.sources.some(s=>s[0]===iface&&s[1]===instance)||['de.bmw.infotainment.vehicle.Vehicle2','de.bmw.infrastructure.VehicleCondition','de.bmw.infotainment.lifecycle.lifecycle.Lifecycle','de.bmw.infrastructure.VehicleInformation','de.bmw.powertrain.Powertrain'].includes(iface));if(!opts){diagWatchers.push(handlers);return{available:true,shutdown(){}};} assert.ok([3000,9000].includes(opts.pollMs));
   watchers.push(handlers);return{available:true,shutdown(){closed++;}};
- },async proxy(iface,inst){assert.equal(iface,'com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu');return{};},async on(p,event,cb){assert.equal(event,'sendTasuResponse');onResponse=cb;},async onAvailable(p,cb){cb(true);},async call(p,method,params){assert.equal(method,'sendTasuRequest');assert.equal(params.targetAddress,0x78);assert.equal(params.serviceID,0x22);assert.deepEqual(Array.from(params.udsData),[0xd8,0xcc]);requests.push(params);const header=Buffer.alloc(9);header[6]=0x78;onResponse({errorCode:'NO_ERROR',udsResponse:Buffer.concat([header,Buffer.from('62d8cc710000804400000000000000','hex')])});return 'NO_ERROR';}
+ },async proxy(iface,inst){assert.equal(iface,'com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu');return{};},async on(p,event,cb){assert.equal(event,'sendTasuResponse');onResponse=cb;},async onAvailable(p,cb){cb(true);},async call(p,method,params){assert.equal(method,'sendTasuRequest');assert.equal(params.targetAddress,0x78);assert.equal(params.serviceID,0x22);assert.deepEqual(Array.from(params.udsData),[0xd8,0xcc]);requests.push(params);const header=Buffer.alloc(9);header[6]=0x78;onResponse({errorCode:'NO_ERROR',udsResponse:Buffer.concat([header,Buffer.from('62d8cc7100009063000000000a6400','hex')])});return 'NO_ERROR';}
 };
 const quiet={info(){},warn(){},error:console.error,debug(){}};
 const hu=headUnit(path.resolve('dist/bmw_mgu_heater_monitor'),{dataDir:qa,log:quiet,fresh:true,image(_n,img){frame=Buffer.isBuffer(img)?img:img.png();}});
@@ -41,22 +37,11 @@ async function main(){
  await new Promise(r=>setTimeout(r,220));await hu.loopFn();
  fs.writeFileSync(path.join(qa,'live-confirmed-signals-mock.png'),frame);
  watchers[2].statusCarSpeed2({speedVehicleCentreOfGravity:0});watchers[3].VehicleCondition({statusConditionVehicle:10});watchers[4].powerStateDetailed({powerStateDetailed:'FULL_ON_USER_ON'});await hu.handlers.BTN_1();await flush();assert.equal(requests.length,0);watchers[6].DataPowerTrain2({statusGearSelectionDrive:'P'});watchers[5].statusHandBrake({statusContactHandBrake:'HANDBREMSE_ANGEZOGEN'});
- await hu.handlers.BTN_1();await new Promise(r=>setTimeout(r,220));await hu.loopFn();await flush();await flush();await new Promise(r=>setTimeout(r,220));await hu.loopFn();assert.equal(requests.length,1);fs.writeFileSync(path.join(qa,'synthetic-ihka-response-replay.png'),frame);
+ await hu.handlers.BTN_1();await new Promise(r=>setTimeout(r,220));await hu.loopFn();await flush();await flush();await new Promise(r=>setTimeout(r,220));await hu.loopFn();assert.equal(requests.length,1);fs.writeFileSync(path.join(qa,'synthetic-ihka-status-lamps.png'),frame);const initial=Buffer.from(frame);await new Promise(r=>setTimeout(r,220));await hu.loopFn();assert.ok(!frame.equals(initial),'reported circulation animation');assert.equal(requests.length,1);fs.writeFileSync(path.join(qa,'synthetic-ihka-status-lamps-next.png'),frame);
  watchers[2].statusCarSpeed2({speedVehicleCentreOfGravity:1});await new Promise(r=>setTimeout(r,220));await hu.loopFn();assert.equal(requests.length,1);
- await hu.handlers.BTN_2();await flush();
- const before=Buffer.from(frame);fs.writeFileSync(path.join(qa,'demo-burning.png'),frame);
- await new Promise(r=>setTimeout(r,220));await hu.loopFn();
- assert.ok(!frame.equals(before),'Demo flow should animate');
- fs.writeFileSync(path.join(qa,'demo-flow-next-frame.png'),frame);
- for(let k=0;k<12;k++){await new Promise(r=>setTimeout(r,220));await hu.loopFn();fs.writeFileSync(path.join(qa,'anim-'+String(k).padStart(2,'0')+'.png'),frame);}
- await hu.handlers.BTN_3();fs.writeFileSync(path.join(qa,'demo-hypothetical-engine.png'),frame);
- await hu.handlers.BTN_3();fs.writeFileSync(path.join(qa,'demo-cooldown.png'),frame);
- assert.equal(closed,8);
- await hu.handlers.BTN_1();await flush();
- assert.equal(watchers.length,16);
- await visibleHandler('MAIN',false);await flush();
- assert.equal(closed,16);
- console.log('PASS iDrive simulator: renders PNG, animation changes, demo toggle, live watchers close on hide or demo');
+ assert.equal(typeof hu.handlers.BTN_2,'undefined'); // no demo buttons on the main screen
+ await visibleHandler('MAIN',false);await flush();assert.equal(closed,8);
+ console.log('PASS iDrive simulator: one manual read, status lamps, animated reported routing, stops on motion/hide; no demo controls');
  process.exit(0);
 }
 main().catch(e=>{console.error(e);process.exit(1)});

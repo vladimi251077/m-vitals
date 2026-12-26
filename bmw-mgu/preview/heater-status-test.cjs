@@ -1,6 +1,6 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {decode,display}=require('../apps/bmw_mgu_heater_monitor/heater-status');
+const {decode,display,lamps}=require('../apps/bmw_mgu_heater_monitor/heater-status');
 const {session}=require('../apps/bmw_mgu_heater_monitor/read-session');
 const {parked,format}=require('../apps/bmw_mgu_heater_monitor/parking-guard');
 const at=(v,t=1000)=>({value:v,at:t}); const p={visible:true,demo:false,speed:at(0),car:at(10),power:at(true)};
@@ -9,6 +9,7 @@ const off=Buffer.from('62d8cc710000804400000000000000','hex');
 const d=decode(off); assert.equal(d.heaterState,'Выключен / ожидание');assert.equal(d.voltage,12.8);assert.equal(d.heaterTemp,28);assert.equal(d.pumpPct,0);assert.equal(d.valvePct,0);assert.equal(d.powerPct,0);
 const off2=decode(Buffer.from('62d8cc710000814500000000000000','hex'));assert.equal(off2.voltage,12.9);assert.equal(off2.heaterTemp,29);
 const active=Buffer.from(off);active[3]=0x8b;active[7]=124;active[11]=6;active[12]=8;active[13]=100;active[14]=10; const a=decode(active);assert.equal(a.pumpPct,80);assert.equal(a.valvePct,100);assert.equal(a.powerPct,100);assert.equal(a.heaterTemp,84);assert.equal(display(a).valveFeedback,'Малый · 100 %');assert.equal(display(a).flowCabin,undefined);
+const circ=Buffer.from(active);circ[11]=0;circ[14]=0;const lc=lamps(decode(circ));assert.equal(lc.heater.tone,'off');assert.equal(lc.pump.tone,'on');assert.equal(lc.valve.tone,'on');assert.equal(lc.valve.label,'МАЛЫЙ 100%');assert.equal(lamps({}).heater.tone,'unknown');assert.equal(lamps({operationCode:4}).heater.tone,'transition');assert.equal(lamps({operationCode:8}).heater.tone,'fault');assert.equal(lamps({pumpRaw:14}).pump.tone,'fault');assert.equal(lamps({valveRaw:254}).valve.tone,'fault');assert.equal(lamps({valvePct:50}).valve.tone,'transition');assert.equal(lamps({valvePct:0}).valve.label,'БОЛЬШОЙ 0%');console.log('PASS lamps separate heater state, pump, valve, errors, intermediate and unavailable');
 const invalid=Buffer.from(active);invalid[6]=255;invalid[7]=254;invalid[12]=14;invalid[13]=254;invalid[14]=15;const b=decode(invalid);for(const k of ['voltage','heaterTemp','pumpPct','valvePct','powerPct'])assert.equal(b[k],null);
 assert.equal(decode(off.slice(0,14)),null);assert.equal(decode(Buffer.from('7f2231','hex')),null);assert.equal(decode(Buffer.from('62d8cd710000894700000000000000','hex')),null);
 async function test(){let now=1000,allow=false,reads=0,cancels=0,reply=off,created=0;const m=session({now:()=>now,allowed:()=>allow,createLink:async()=>{created++;return{available:true,cancel(){cancels++;},async read(ecu,did,t){assert.equal(ecu,0x78);assert.equal(did,0xd8cc);assert.equal(t,3000);reads++;return reply;}};}});

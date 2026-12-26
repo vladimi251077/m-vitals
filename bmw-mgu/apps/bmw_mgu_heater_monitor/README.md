@@ -1,6 +1,6 @@
-# BMW Webasto Monitor (experimental preview) 0.2.1
+# BMW Webasto Monitor (read-only) 0.3.0
 
-An independent iDrive 7 read-only display, tested offline. First tests are intended for a parked vehicle only. The demo has separate simulated coolant routing, pump, valve and thermal stages. No demo values enter BMW mode.
+An independent iDrive 7 read-only display, tested offline. First tests are intended for a parked vehicle only. The user-facing application has no demo mode or demo controls. All displayed statuses originate from live vehicle data; synthetic examples are confined to offline tests. Status lamps distinguish active/selected, off, transitional/intermediate, fault and missing/unavailable. A pump reporting 100% and the valve selecting the small loop do not imply the heater is actively burning.
 
 BMW mode subscribes to three existing read-only signals (engine coolant, battery SOC, exterior temperature). The manual **Читать IHKA** button can read a single documented heater-status identifier using the existing restricted diagnostic transport. The mapping was checked against a previously captured valid IHKA response and synthetic active/invalid examples, at the simulator level. It reports heater operation state, heater coolant temperature, heater supply voltage, circulation pump reported percentage, selector valve reported percentage (0 large loop, 100 small loop), heater power and flame blower speed. These are ECU-reported values, not independent measurements of physical flow or of the valve position; the animated schematic is an illustration of the reported routing. Engine heating is not inferred. Separate valve/pump commands and exact block reason are unknown.
 

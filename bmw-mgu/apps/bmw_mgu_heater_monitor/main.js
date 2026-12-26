@@ -5,17 +5,17 @@ const model=require('./heater-model');
 const {ReadOnlyDiag}=require('./kit/readonly-diag');
 const {fromValue,powerOn}=require('./kit/condition');
 const {session}=require('./read-session');
-const {display}=require('./heater-status');
+const {display,lamps}=require('./heater-status');
 const {parked,format}=require('./parking-guard');
 const Car=require('./kit/car');
 const {colors,card,text}=ui;
 const warm='#ffaf69', cool='#63bde4', ink='#e7f2ff', muted='#8297a9', grey='#3d5164';
 function create(ctx,redraw) {
-  let demo=false,stage=2,phase=0,prior='',lastRender=0,visible=ctx.ui.isVisible('MAIN'),subsession=null;
+  let phase=0,prior='',lastRender=0,visible=ctx.ui.isVisible('MAIN'),subsession=null;
   const data=model.store(Date.now);
   const now=Date.now;
   let parking={};
-  const guardInput=()=>Object.assign({visible,demo},parking);
+  const guardInput=()=>Object.assign({visible,demo:false},parking);
   const reason=()=>parked(guardInput(),now());
   const allowed=()=>reason()===null;
   function record(key,value){parking[key]={value,at:now()};guard();}
@@ -50,7 +50,7 @@ function create(ctx,redraw) {
     if(old)old.subs.forEach(x=>{if(x&&x.shutdown)Promise.resolve(x.shutdown()).catch(()=>{});});
   }
   function sync(){
-    if(demo||!visible||!ctx.app){close();return;}
+    if(!visible||!ctx.app){close();return;}
     if(subsession)return;
     const run=subsession={subs:[]};
     model.sources.forEach(([iface,instance,fields])=>{
@@ -70,7 +70,7 @@ function create(ctx,redraw) {
   }
   ctx.ui.onVisible((name,value)=>{if(name==='MAIN'){visible=value===true;sync();}});
   sync();
-  const current=()=>demo?model.stages[stage]:Object.assign(data.snapshot(),display(monitor.snapshot()));
+  const current=()=>Object.assign(data.snapshot(),display(monitor.snapshot()));
   function field(cv,label,value,x,y,unit,col) {
     text(cv,label,x,y,17,muted);
     text(cv,value==null?'—':String(value)+(unit||''),x,y+27,24,col||ink,{font:'bold'});
@@ -93,12 +93,14 @@ function create(ctx,redraw) {
     text(cv,label,x+w/2,y+26,22,ink,{align:'center',font:'bold'});
     text(cv,sub,x+w/2,y+53,19,col||muted,{align:'center'});
   }
+  const tones={on:'#38e39c',off:'#8794a2',transition:'#ffb950',fault:'#ff5267',unknown:'#527ca0'};
+  function lamp(cv,x,y,tone){cv.circle(x,y,10,'#10151d');cv.circle(x,y,7,tones[tone]||tones.unknown);}
+  function chip(cv,x,y,label,st,size){lamp(cv,x,y-5,st.tone);text(cv,label+' '+st.label,x+15,y,size||17,tones[st.tone]||ink,{font:'bold'});}
   function draw(cv){
-    const s=current(),cabin=demo?model.flowAllowed(s,'Cabin'):s.pumpPct>0&&s.valvePct===100,engine=demo?model.flowAllowed(s,'Engine'):s.pumpPct>0&&s.valvePct===0;
+    const s=current(),ind=lamps(s),cabin=s.pumpPct>0&&s.valvePct===100,engine=s.pumpPct>0&&s.valvePct===0;
     card(cv,24,128,1000,308);card(cv,1040,128,536,308);
     // Functional schematic, not a workshop plumbing drawing; no inferred real movement.
-    text(cv,'УСЛОВНАЯ СХЕМА КОНТУРА',42,154,17,muted);if(!demo)text(cv,format(guardInput(),now()),350,154,15,muted);
-    const state=s.heaterState==null?'Нет данных':s.heaterState;
+    text(cv,'УСЛОВНАЯ СХЕМА КОНТУРА',42,154,17,muted);text(cv,format(guardInput(),now()),350,154,15,muted);
     const t=s.heaterTemp==null?'—':s.heaterTemp+' °C';
     pipe(cv,[[182,254],[262,254],[262,214],[405,214],[405,254],[536,254]],cabin||engine,warm);
     pipe(cv,[[536,254],[615,254],[615,204],[792,204]],cabin,warm);
@@ -106,39 +108,39 @@ function create(ctx,redraw) {
     pipe(cv,[[922,204],[980,204],[980,333]],cabin,cool);
     pipe(cv,[[922,333],[980,333]],engine,cool);
     pipe(cv,[[980,333],[980,389],[114,389],[114,290]],cabin||engine,cool);
-    box(cv,58,200,124,90,'WEBASTO',t,s.heaterTemp==null?grey:warm);
-    text(cv,state,194,315,17,s.heaterState==null?muted:warm,{align:'center'});
+    box(cv,58,200,124,90,'WEBASTO',t,tones[ind.heater.tone]);
+    chip(cv,54,187,'',ind.heater,16);
     cv.circle(337,214,31,'#1c2b3a');cv.arc(337,214,29,31,0,360,(s.pumpFeedback==='Работает'||s.pumpPct>0)?cool:grey);
     for(let j=0;j<3;j++){const a=j*Math.PI*2/3+((s.pumpFeedback==='Работает'||s.pumpPct>0)?phase/12:0);cv.line(337,214,337+20*Math.cos(a),214+20*Math.sin(a),6,cabin||engine?cool:grey);}
-    text(cv,'НАСОС',337,177,17,ink,{align:'center'});
-    text(cv,s.pumpFeedback==null?'Нет данных':s.pumpFeedback,337,266,16,muted,{align:'center'});
+    lamp(cv,286,172,ind.pump.tone);text(cv,'НАСОС',337,177,20,ink,{align:'center'});
+    text(cv,ind.pump.label+(s.pumpPct==null?'':' · '+s.pumpPct+'%'),337,266,18,tones[ind.pump.tone],{align:'center'});
     cv.circle(536,254,31,'#1c2b3a');cv.arc(536,254,28,30,0,360,s.valveFeedback&&s.valveFeedback!=='Неизвестно'?warm:grey);
     if(s.valveFeedback==='Салон'||s.valvePct===100)cv.line(518,270,553,237,6,warm);
     else if(s.valveFeedback==='Двигатель'||s.valvePct===0)cv.line(518,237,553,270,6,warm);
     else text(cv,'?',536,264,29,muted,{align:'center'});
-    text(cv,'КЛАПАН',536,210,17,ink,{align:'center'});
-    text(cv,'Статус: '+(s.valveFeedback||'нет данных'),536,303,16,muted,{align:'center'});
-    box(cv,792,175,130,61,'МАЛЫЙ',cabin?'Схема':s.flowCabin===false?'Неактивен':'Нет данных',cabin?warm:grey);
-    box(cv,792,302,130,61,'БОЛЬШОЙ',s.coolant==null?'—':s.coolant+' °C',engine?warm:muted);
-    text(cv,demo?'Демо: условный поток':'Анимация по статусу IHKA; фактический поток не измерен',42,418,16,muted);
+    lamp(cv,480,205,ind.valve.tone);text(cv,'КЛАПАН',536,210,20,ink,{align:'center'});
+    text(cv,ind.valve.label,536,303,18,tones[ind.valve.tone],{align:'center'});
+    box(cv,792,175,130,61,'МАЛЫЙ',s.valvePct===100?'ВЫБРАН':s.valvePct===0?'НЕ ВЫБРАН':'—',s.valvePct===100?tones.on:grey);lamp(cv,784,191,s.valvePct===100?'on':s.valvePct===0?'off':'unknown');
+    box(cv,792,302,130,61,'БОЛЬШОЙ',s.valvePct===0?'ВЫБРАН':s.valvePct===100?'НЕ ВЫБРАН':'—',s.valvePct===0?tones.on:grey);lamp(cv,784,317,s.valvePct===0?'on':s.valvePct===100?'off':'unknown');
+    text(cv,'Анимация по статусу IHKA; физический поток не измерен',42,408,16,muted);lamp(cv,48,425,'on');text(cv,'Активен / выбран',64,430,14,muted);lamp(cv,236,425,'off');text(cv,'Выключен',252,430,14,muted);lamp(cv,356,425,'transition');text(cv,'Пауза / положение',372,430,14,muted);lamp(cv,562,425,'fault');text(cv,'Ошибка',578,430,14,muted);lamp(cv,670,425,'unknown');text(cv,'Нет данных',686,430,14,muted);
     field(cv,'НАРУЖНЫЙ ВОЗДУХ',s.outside,1060,156,' °C',cool);
     field(cv,'ОЖ ДВИГАТЕЛЯ',s.coolant,1320,156,' °C',warm);
     field(cv,'ЗАРЯД АКБ',s.soc,1060,219,' %',cool);
     field(cv,'ПИТАНИЕ ОТОПИТЕЛЯ',s.voltage,1320,219,' В',cool);
-    field(cv,'МОЩНОСТЬ НАГРЕВА',demo?null:s.powerPct,1060,282,' %',warm);
-    field(cv,'КЛАПАН · СТАТУС',demo?s.valveCommand:s.valvePct,1320,282,demo?'':' %',warm);
-    text(cv,'Насос: '+(s.pumpFeedback||'—')+' · вент.: '+(s.blowerRpm==null?'—':s.blowerRpm+' об/мин'),1060,358,18,ink);
-    text(cv,'Фаза: '+(s.heaterCode==null?'—':'0x'+s.heaterCode.toString(16).toUpperCase())+' · '+(s.inhibit==null?'причина запрета неизвестна':s.inhibit),1060,394,17,muted);
+    field(cv,'МОЩНОСТЬ НАГРЕВА',s.powerPct,1060,282,' %',warm);
+    field(cv,'КЛАПАН · СТАТУС',s.valvePct,1320,282,' %',warm);
+    chip(cv,1069,353,'Вент. горелки',ind.fan,16);text(cv,s.blowerRpm==null?'—':s.blowerRpm+' об/мин',1440,353,16,ink);
+    chip(cv,1069,377,'Топл. насос',ind.fuel,16);text(cv,s.meterHz==null?'—':s.meterHz.toFixed(2)+' Гц',1440,377,16,ink);
+    chip(cv,1069,401,'Свеча',ind.glow,16);text(cv,s.plugPwm==null?'—':s.plugPwm+' %',1440,401,16,ink);
+    text(cv,'Фаза: '+(s.heaterCode==null?'—':'0x'+s.heaterCode.toString(16).toUpperCase())+' · '+(s.inhibit==null?'причина запрета неизвестна':s.inhibit),1060,425,15,muted);
   }
   return {
     title:'BMW · Webasto Monitor',
-    status:()=>demo?'ДЕМО · '+model.stages[stage].label+' · значения симулированы, авто не управляется':'BMW · '+monitor.status()+' · серое / «—» = нет данных',
+    status:()=> 'BMW · '+monitor.status()+' · только фактические данные',
     actions:()=>[
-      {label:monitor.isEnabled()?'Стоп IHKA':'Читать IHKA',run(){if(demo){demo=false;sync();return;}if(monitor.isEnabled())monitor.stop();else if(!allowed())monitor.stop(reason());else monitor.start();}},
-      {label:'Демо (стенд)',run(){demo=true;stage=2;sync();}},
-      {label:demo?'Этап: '+model.stages[stage].label:'Этап демо',run(){if(demo)stage=(stage+1)%model.stages.length;}}
+      {label:monitor.isEnabled()?'Остановить чтение IHKA':'Читать IHKA',run(){if(monitor.isEnabled())monitor.stop();else if(!allowed())monitor.stop(reason());else monitor.start();}}
     ],
-    tick(){const t=Date.now();if(t-lastRender<200)return false;lastRender=t;phase=(phase+8)%300;if(!demo)monitor.poll();const s=current(),key=JSON.stringify([s,monitor.status(),demo?'':format(guardInput(),now())]);if(key===prior&&!model.flowAllowed(s,'Cabin')&&!model.flowAllowed(s,'Engine')&&!(s.pumpPct>0&&(s.valvePct===0||s.valvePct===100)))return false;prior=key;return true;},
+    tick(){const t=Date.now();if(t-lastRender<200)return false;lastRender=t;phase=(phase+8)%300;monitor.poll();const s=current(),key=JSON.stringify([s,monitor.status(),format(guardInput(),now())]);if(key===prior&&!(s.pumpPct>0&&(s.valvePct===0||s.valvePct===100)))return false;prior=key;return true;},
     draw
   };
 }
